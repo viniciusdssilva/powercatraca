@@ -29,7 +29,19 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
-    "typescript": "~6.0.3"
+    "eslint": "^9.39.0",
+    "eslint-config-expo": "~58.0.4",
+    "eslint-config-prettier": "^10.1.8",
+    "jest-expo": "~58.0.16",
+    "prettier": "3.7.4",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "jest": "^30.0.0",
+    "@jest/globals": "^30.0.0",
+    "@testing-library/react-native": "^14.0.0",
+    "test-renderer": "1.3.0",
+    "@react-native/jest-preset": "0.88.1",
+    "babel-jest": "^30.0.0"
   },
   "scripts": {
     "start": "expo start",
@@ -37,7 +49,15 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write src scripts tests eslint.config.cjs jest.config.cjs .prettierrc.json package.json tsconfig.json app.json",
+    "format:check": "prettier --check src scripts tests eslint.config.cjs jest.config.cjs .prettierrc.json package.json tsconfig.json app.json",
+    "test": "jest --ci --runInBand",
+    "test:unit": "jest --ci --runInBand --selectProjects unit",
+    "test:components": "jest --ci --runInBand --selectProjects components",
+    "test:coverage": "jest --ci --runInBand --coverage",
+    "test:report": "jest --ci --runInBand --json --outputFile=./test-results.json"
   },
   "private": true
 }

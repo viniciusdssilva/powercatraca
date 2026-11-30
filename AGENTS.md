@@ -1,5 +1,13 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
+## Engineering principles
+
+- Prioritize correctness, security, readability, simplicity, and maintainability.
+- Follow the official Expo and Vercel React Native skills when they apply. Use project review skills for significant changes and security-sensitive work without duplicating their checklists here.
+- Avoid unnecessary dependencies, design patterns, and abstractions. Prefer the smallest clear solution that meets the current requirement.
+- Keep business and calculation logic independent of React Native components and browser APIs.
+- Do not change existing calculation rules without tests that demonstrate preserved behavior.
+
 ## Expo has changed — do not trust your training data
 
 Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
@@ -21,7 +29,7 @@ npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run lint and typecheck before declaring any task done.
+After changes, run `npm run lint`, `npm run typecheck`, and the relevant test scripts. Do not suppress or weaken failures merely to finish a task. Report checks that were not executed and never claim unexecuted behavior was validated.
 
 ## Navigation & Routing
 
@@ -39,3 +47,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+- Perform a code review for significant changes.
+- Perform a security review for changes involving authentication, personal data, WebViews, networking, or storage.
+- Do not publish, deploy, submit, release, run destructive operations, or apply destructive dependency fixes without explicit authorization.
+- Explain technical decisions, verification results, failures, and remaining limitations in Portuguese.

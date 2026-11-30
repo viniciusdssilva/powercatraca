@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mobile Security Review"
+  short_description: "Reviews mobile security in powercatraca"
+  default_prompt: "Use $mobile-security-review to audit this Expo app for mobile security risks."

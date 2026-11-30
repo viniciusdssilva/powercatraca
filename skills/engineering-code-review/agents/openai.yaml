@@ -1,0 +1,4 @@
+interface:
+  display_name: "Engineering Code Review"
+  short_description: "Reviews engineering quality in powercatraca"
+  default_prompt: "Use $engineering-code-review to review this change for correctness and maintainability."
