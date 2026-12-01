@@ -44,6 +44,9 @@
     "babel-jest": "^30.0.0"
   },
   "scripts": {
+    "verify:motor": "node scripts/verify-motor.cjs",
+    "prestart": "npm run verify:motor",
+    "export:ios": "npm run verify:motor && expo export --platform ios",
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",

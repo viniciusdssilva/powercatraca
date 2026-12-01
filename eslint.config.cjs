@@ -5,6 +5,7 @@ const tseslint = require('typescript-eslint');
 
 module.exports = defineConfig([
   globalIgnores([
+    'legacy/', // Immutable historical source, verified through differential tests.
     '.expo/',
     'dist/',
     'web-build/',

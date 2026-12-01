@@ -1,0 +1,491 @@
+INSTRUÇÕES DE PROJETO — POWERCATRACA
+Idioma do projeto: português do Brasil
+Finalidade: permitir que qualquer IA de programação, desenvolvedor ou futura conversa retome o projeto com o mínimo de ambiguidade e sem alterar acidentalmente o motor de cálculo.
+
+================================================================================
+1. REGRA MAIS IMPORTANTE PARA QUEM RETOMAR O PROJETO
+================================================================================
+
+O arquivo-fonte principal é:
+
+    powercatraca/legacy/src/powercatraca.js
+
+O bookmarklet pronto é:
+
+    powercatraca/legacy/dist/powercatraca.txt
+
+O código original histórico, usado apenas como referência do cálculo, é:
+
+    powercatraca/legacy/referencia-historica-powercatraca-original.js
+
+================================================================================
+2. O QUE É A POWERCATRACA
+================================================================================
+
+A PowerCatraca é um bookmarklet JavaScript para cálculo diário de jornada dos funcionários do BNDES. Originalmente foi escrito por um colega de trabalho e executava numa versão antiga da Intranet. O usuário salvava o JavaScript como favorito do navegador, abria uma página interna com marcações de ponto e clicava no favorito.
+
+O código:
+- lê as marcações de ponto do dia;
+- calcula ausência, débito, jornada mínima, seis horas, jornada completa, crédito e limite máximo;
+- considera a tabela de horário do empregado;
+- trata intervalo de almoço;
+- trata a chamada “Saída a Serviço” (historicamente F1);
+- exibe cartões e um gráfico ao longo do dia;
+- funciona localmente, sem enviar dados.
+
+A atualização da Intranet para SharePoint moderno invalidou a integração antiga com o DOM. O projeto desta conversa reconstruiu a integração e a interface, preservando rigorosamente a lógica de cálculo original. A versão original está em     powercatraca/legacy/referencia-historica-powercatraca-original.js
+
+URL reconhecida como Intranet:
+
+    https://bndesbr.sharepoint.com/sites/Intranet
+
+O painel “Frequência” é lateral e pode ser aberto depois do carregamento da página. A ligação mais estável encontrada foi o link contendo “GestaoTempos”, acompanhada pelo título Frequência e horários no formato HH:MM.
+
+================================================================================
+3. DEFINIÇÃO FORMAL DO “MOTOR”
+================================================================================
+
+Por decisão explícita do usuário, a parte que efetua os cálculos de jornada chama-se MOTOR.
+
+O motor é o coração crítico do sistema. Regras obrigatórias:
+
+1. Tratar o motor com extremo cuidado.
+2. Não alterar nenhuma linha funcional do motor sem solicitação explícita do usuário.
+3. Mudanças de interface, estilos, gráfico, persistência, integração com DOM, HTML de distribuição, build ou testes NÃO podem modificar o motor.
+4. Se uma mudança no motor for realmente necessária, parar antes de implementar e avisar explicitamente o usuário.
+5. Toda alteração autorizada do motor deve ser acompanhada por teste diferencial contra o original.
+6. O build deve falhar se o hash do motor mudar sem atualização explícita do hash aprovado.
+
+No fonte atual, o motor está delimitado por:
+
+    BEGIN POWERCATRACA MOTOR - PROTECTED
+    END POWERCATRACA MOTOR - PROTECTED
+
+Hash SHA-256 aprovado do motor:
+
+    bf9ca448af504b2876c3dcce201ea5fb161a2202c778a3435a03a0b4c32a772c
+
+A equivalência com o original foi testada extensivamente nas cinco tabelas suportadas. Em uma das grandes validações diferenciais foram feitas 28.894.670 comparações em 50.035 conjuntos de marcações, sem divergências. A suíte atual mantém testes diferenciais automatizados e o build bloqueia alteração do hash.
+
+IMPORTANTE: um erro de apresentação não é necessariamente erro do motor. Exemplo histórico: saldos negativos passaram a aparecer como -23:45 porque um formatador de relógio de 24 horas foi indevidamente usado para duração. O motor estava certo. A correção foi separar:
+
+- clockHHMM: horário do relógio;
+- durationHHMM: duração/saldo, sem módulo de 24 horas.
+
+================================================================================
+4. REGRAS DO MOTOR PRESERVADAS DO ORIGINAL
+================================================================================
+
+As regras abaixo são essenciais para compreender resultados e escrever testes:
+
+4.1 Faixa flexível
+Somente tempo dentro da faixa flexível da tabela é computado. Entrada antes do início não gera jornada antes do início. Horário após o fim não gera crédito adicional.
+
+4.2 Alternância das marcações
+As marcações alternam entrada e saída:
+- 1ª: entrada;
+- 2ª: saída;
+- 3ª: entrada;
+- 4ª: saída;
+- etc.
+
+4.3 Intervalo de almoço e limite de seis horas
+- Até 6 horas, o motor aplica a regra histórica de aproveitamento de até 15 minutos do intervalo.
+- Acima de 6 horas, exige 60 minutos de almoço e aplica uma “multa” correspondente à diferença entre 60 minutos e o almoço computado.
+- A condição histórica é total <= 360 para a regra de até 6 horas.
+
+4.4 Ausência
+Se o tempo computável for estritamente inferior à metade da jornada, o motor retorna null, representado como ausência. Exatamente metade já deixa de ser ausência.
+
+4.5 Tolerância de débito
+Débitos recebem tolerância de até 15 minutos:
+- -00:10 vira 00:00;
+- -00:15 vira 00:00;
+- -00:20 vira -00:05.
+
+4.6 Crédito máximo
+Crédito positivo é limitado ao máximo configurado pela tabela. Débito não possui limite simétrico.
+
+4.7 Saída a Serviço (F1)
+Historicamente F1 é representado por uma marcação negativa no início do par, invertendo a faixa à qual aquele período é atribuído. Na interface atual, o usuário marca o intervalo como “Saída a Serviço”. A marcação negativa existe apenas na adaptação para o motor.
+
+4.8 Projeção de saída
+A projeção considera tempo já computado, multa de almoço quando a duração desejada ultrapassa 6 horas, início da faixa, última marcação e fim da faixa. Retorna null se o horário projetado ultrapassar o fim permitido.
+
+================================================================================
+5. TABELAS SUPORTADAS
+================================================================================
+
+Somente estas cinco tabelas devem existir no produto atual, nesta ordem:
+
+0107 — padrão
+- Flexível: 09:00–20:00
+- Almoço: 11:00–16:00
+- Jornada: 07:00
+- Crédito máximo: 02:00
+
+0117 — +1h
+- Flexível: 10:00–21:00
+- Almoço: 12:00–17:00
+- Jornada: 07:00
+- Crédito máximo: 02:00
+
+0092 — -1h
+- Flexível: 08:00–19:00
+- Almoço: 10:00–15:00
+- Jornada: 07:00
+- Crédito máximo: 02:00
+
+0127 — +2h
+- Flexível: 11:00–22:00
+- Almoço: 13:00–18:00
+- Jornada: 07:00
+- Crédito máximo: 02:00
+
+0087 — -2h
+- Flexível: 07:00–18:00
+- Almoço: 10:00–15:00
+- Jornada: 07:00
+- Crédito máximo: 02:00
+
+Tabelas removidas e que NÃO devem reaparecer sem solicitação explícita:
+- 107a;
+- 107b;
+- 0244;
+- 0136;
+- 0251;
+- 0114/0115;
+- quarta-feira de cinzas.
+
+A tabela 0127 chegou a ser chamada equivocadamente de 0207 numa solicitação, mas o usuário corrigiu: o código correto é 0127.
+
+A tabela personalizada:
+- pode ser criada pelo usuário;
+- só mostra o botão Salvar quando há personalização ou quando Personalizada é selecionada;
+- se os valores coincidirem exatamente com uma das cinco tabelas, deve mudar automaticamente para a tabela correspondente e apenas informar a correspondência;
+- é validada antes de persistir;
+- jornadas noturnas não são suportadas nesta versão.
+
+================================================================================
+6. ARQUITETURA ATUAL
+================================================================================
+
+A aplicação é JavaScript puro, autocontida, sem framework e sem chamadas de rede.
+
+Camadas lógicas atuais:
+1. metadados e constantes;
+2. tabelas;
+3. motor protegido;
+4. formatação e parsing;
+5. persistência e validação;
+6. adaptador da Intranet;
+7. estado da aplicação;
+8. template HTML/CSS em Shadow DOM;
+9. cartões de resultados;
+10. gráfico;
+11. diagnóstico;
+12. eventos e ciclo de vida;
+13. inicialização.
+
+A interface usa Shadow DOM para reduzir colisões com CSS e eventos do SharePoint.
+
+O estado central inclui:
+- marks;
+- serviceExits;
+- activeConfig;
+- draftConfig;
+- extractionMode;
+- chart.minute;
+- chart.popupVisible;
+- chart.series;
+- diagnosticVisible.
+
+Há aliases locais controlados, mas substituições de marcações e configuração ativa devem passar pelos setters existentes.
+
+================================================================================
+7. INTEGRAÇÃO COM A INTRANET
+================================================================================
+
+7.1 Detecção da página
+A função de inicialização verifica host e caminho. É considerada Intranet somente:
+- hostname exatamente bndesbr.sharepoint.com;
+- pathname /sites/Intranet ou descendente.
+
+7.2 Fora da Intranet
+- exibe uma caixa pequena no topo, com fundo da página esmaecido;
+- texto em 12 pt, em dois parágrafos:
+  “Você não está na página da Intranet. Dessa forma, as marcações de ponto não estarão disponíveis.”
+  “Deseja abrir a PowerCatraca assim mesmo?”
+- Sim em verde #009933;
+- Não em vermelho #A50101;
+- Sim é o padrão, recebe foco e Enter confirma;
+- Não ou Esc fecha sem abrir nada;
+- Sim abre a aplicação sem marcações automáticas;
+- ao abrir por esse caminho, o foco vai diretamente para Editar marcações e o conteúdo é selecionado.
+
+7.3 Dentro da Intranet com Frequência fechada
+O comportamento histórico deve permanecer:
+- aguarda por até 30 segundos com MutationObserver;
+- mostra mensagem pedindo abertura do painel;
+- instala a aplicação quando as marcações aparecem.
+
+7.4 Extração
+A estratégia preferencial busca elementos-folha cujo texto completo seja HH:MM. Existe fallback textual. O modo é registrado em extractionMode e aparece no diagnóstico.
+
+7.5 Releitura
+O botão chama-se “Reler marcações”.
+Sucesso: “Marcações de ponto relidas da Intranet.”
+Falha: “Nenhuma marcação foi encontrada. Os valores anteriores foram mantidos.”
+Não informar quantidade de marcações.
+
+================================================================================
+8. MARCAÇÕES E VALIDAÇÃO
+================================================================================
+
+Exibição atual:
+- horário em cima;
+- abaixo: (Entrada), (Saída) ou (Saída a Serviço);
+- “Saída a Serviço” em vermelho;
+- emojis foram testados e removidos por decisão do usuário.
+
+Edição:
+- campo “Editar marcações · use parênteses para F1”;
+- Enter executa exatamente a mesma função de Aplicar;
+- eventos de teclado são protegidos para não acionar atalhos do SharePoint, especialmente o caractere “:”.
+
+Formato para Saída a Serviço:
+
+    09:00 (12:00 13:00) 18:00
+
+Erros bloqueantes:
+- horário inválido;
+- ordem regressiva;
+- jornada noturna/virada de dia não suportada;
+- parênteses inválidos;
+- F1 em posição inválida.
+
+Avisos não bloqueantes:
+- marcações exatamente duplicadas;
+- fallback textual da extração.
+
+Não emitir avisos por:
+- quantidade ímpar de marcações;
+- mais de dez marcações;
+- intervalo inferior a dois minutos;
+- diferença entre quantidade editada e relida.
+
+Persistência:
+- marcações manuais NÃO são persistidas;
+- Saída a Serviço é persistida pelo par exato saída-retorno, data local e schema 2, nunca apenas pelo índice;
+- tabela selecionada e tabela personalizada podem ser persistidas;
+- localStorage é encapsulado em try/catch e validado.
+
+================================================================================
+9. INTERFACE E PALETA
+================================================================================
+
+A PowerCatraca abre como modal sobre a página, não dentro da div de frequência.
+- fundo esmaecido;
+- desktop/tablet;
+- largura/altura responsivas;
+- rolagem interna;
+- tela pequena mostra aviso, sem interface móvel completa por enquanto.
+
+Cabeçalho:
+- título PowerCatraca, sem versão visível;
+- texto:
+  “Cálculo local de jornada. Nenhum dado é transmitido.”
+  “A página da Intranet não é modificada. Sua exibição é alterada apenas na tela para exibir as informações detalhadas de marcação de ponto.”
+- botão SAIR em vermelho #A50101;
+- Esc fecha;
+- clique no fundo fecha;
+- listeners são removidos no destroy.
+
+Easter egg preservado:
+- cinco cliques no título PowerCatraca;
+- popup compacto próximo ao cursor;
+- 12 pt, fundo cinza, texto branco;
+- duas linhas:
+  “Seja como um modelo de IA generativa:”
+  “leia muitos livros e consuma bastante água”;
+- próximo clique em qualquer parte fecha.
+
+================================================================================
+10. CARTÕES DE RESULTADOS
+================================================================================
+
+Ordem atual quando a jornada está aberta:
+1. Agora
+2. Mínimo
+3. Jornada 6h00
+4. Início do zero
+5. Jornada
+6. Crédito máximo
+7. Fim da faixa
+
+Labels usam fonte maior e saldos/ausência aparecem em negrito.
+
+Quando jornada encerrada:
+- label principal “Situação”, não “Crédito”.
+
+No estado sem marcações, a aplicação deve abrir e permitir edição manual, mostrando estado coerente e sem chamar o motor com array vazio.
+
+================================================================================
+11. GRÁFICO
+================================================================================
+
+O gráfico mostra toda a faixa flexível da tabela, de uma em uma hora no eixo X, e saldo no eixo Y.
+
+Cores:
+- cinza #7F7F7F: Ausência;
+- vermelho #A50101: Negativo;
+- preto: prejuízo/multa de 6h e limite máximo;
+- verde #009933: jornada zerada;
+- azul #1E428B: positivo;
+- amarelo: marcador selecionado/horário atual.
+
+Eixo Y:
+- “Ausência” ocupa a posição conceitual de -04:00;
+- -03:30 está acima;
+- intervalos de 30 minutos.
+
+O gráfico é pré-calculado minuto a minuto e armazenado em Map. Funções separadas:
+- buildChartSeries;
+- classifyChartPoint;
+- renderChartSvg;
+- bindChartInteraction.
+
+Interação:
+- marcador amarelo acompanha o mouse apenas onde há X válido;
+- linha tracejada acompanha;
+- clique alterna popup visível/oculto;
+- clique em “Horário atual” retorna ao agora e exibe popup;
+- teclado: setas, Home, End, Enter e espaço;
+- popup mostra “HH:MM. Situação”, sem a palavra “Situação:”;
+- popup fica próximo ao círculo, acompanha X e Y, respeita limites e não deve criar barra de rolagem;
+- regra de continuidade no limite esquerdo impede salto entre 12:10 e 12:11 no cenário 0127/10:39.
+
+Legenda tem título “Legenda” e itens maiores.
+
+================================================================================
+12. ACESSIBILIDADE E CICLO DE VIDA
+================================================================================
+
+- modal com aria-labelledby e aria-describedby;
+- aria-modal;
+- tabelas com aria-pressed;
+- gráfico focável e acessível;
+- Tab e Shift+Tab presos no modal;
+- foco restaurado ao fechar;
+- resize com debounce de 125 ms;
+- seleção e popup do gráfico preservados no resize;
+- destroy remove listeners globais, resize, isolamento de teclado e timers;
+- só uma instância por vez.
+
+Problemas históricos já corrigidos e que não podem reaparecer:
+- caractere “:” acionando Atalhos de teclado do SharePoint e roubando foco;
+- Shift+Tab preso em Crédito Máximo;
+- popup do gráfico fixo no eixo Y;
+- popup saltando horizontalmente no limite esquerdo;
+- popup criando barra de rolagem;
+- botão de tabela falhando ao clicar no strong/small interno.
+
+================================================================================
+13. HISTÓRICO CRONOLÓGICO DAS SOLICITAÇÕES E IMPLEMENTAÇÕES
+================================================================================
+
+Fase inicial — compreensão e adaptação
+- Usuário explicou a PowerCatraca antiga, bookmarklet e quebra após nova Intranet.
+- Foi analisado o motor original e a dependência da tabela.
+- Usuário forneceu recorte HTML das marcações (exemplo 11:40, 13:18, 14:14).
+- Foi identificada a âncora GestaoTempos e a necessidade de evitar classes CSS com hash.
+- Primeira versão moderna foi criada sem jQuery/Flotr2, usando Shadow DOM e SVG.
+- O bookmarklet inicial falhou com Unexpected token ':' no CSS; foi reempacotado em Base64.
+
+2.1 a 2.3 — modal e foco
+- Interface saiu da div de frequência e virou modal responsivo.
+- Configuração editável e tabela personalizada foram adicionadas.
+- Botão SAIR substituiu X.
+- Texto de privacidade/localidade foi refinado.
+- Problema de foco ao digitar ':' foi identificado como atalho do SharePoint e corrigido por isolamento de eventos.
+- Paleta oficial foi estabelecida.
+
+2.4 a 2.8 — gráfico interativo
+- Marcações receberam Entrada/Saída/Saída a Serviço.
+- Configuração e gráfico trocaram de ordem; depois a ordem final manteve gráfico antes de configuração.
+- Gráfico foi redesenhado com eixos, cores e marcador amarelo.
+- Ausência ganhou faixa cinza e rótulo.
+- Marcador passou a seguir o mouse.
+- Popup passou a alternar por clique e mostrar horário/situação.
+- Texto e pontuação do popup foram refinados.
+
+2.9.x — tabelas e críticas
+- Tabelas antigas removidas; 0127 adicionada.
+- Ordem: 0107, 0117, 0092, 0127, 0087, Personalizada.
+- Reconhecimento automático de valores predefinidos.
+- Críticas de marcação foram tentadas e depois reduzidas conforme orientação do usuário.
+- Emojis foram testados, alinhados, substituídos e finalmente removidos.
+- Labels finais: Entrada, Saída, Saída a Serviço.
+
+2.10.x — correção de saldos e Esc
+- Detectado -23:45/-23:15 em saldos negativos.
+- Causa: formatador de relógio usado para duração.
+- Motor validado como correto; formatação separada.
+- Esc passou a fechar e limpar listener.
+
+2.11.x — primeira rodada de robustez
+- Análise profunda apontou suporte noturno parcial, storage, extração, seleção de tabela, gráfico encerrado e ciclo de vida.
+- Jornada noturna foi explicitamente rejeitada em vez de parcialmente aceita.
+- Delegação de clique passou a usar closest.
+- Storage ganhou validação de schema.
+- Configuração editada e ativa foram separadas.
+- Extração ficou mais restrita.
+- Mensagem de releitura foi posicionada corretamente.
+- Popup passou para a esquerda e foi dimensionado.
+
+2.12.x — fase 2A
+- Saída a Serviço passou a persistir pelo par de horários.
+- Mensagens foram separadas por seção.
+- Validação passou a ter erro/aviso/informação.
+- Diagnóstico oculto implementado por Ctrl+Shift+clique.
+- Enter no campo passou a Aplicar.
+- Card Agora passou para o primeiro lugar.
+
+2.13.x — fase 2B
+- Série do gráfico pré-calculada por minuto.
+- Funções do gráfico separadas.
+- Popup adaptável a limites.
+- Resize com debounce.
+- Ciclo de vida e accessibility melhorados.
+- Shift+Tab e Y do popup corrigidos.
+- Salto horizontal do popup corrigido por clamp contínuo.
+
+2.14.0 — fase 3A
+- Motor delimitado e protegido.
+- Fonte organizado em camadas.
+- Estado centralizado.
+- Template extraído.
+- Constantes de UI substituíram números mágicos.
+
+2.15.0 RC — fases 3B/3C
+- Estrutura de projeto, fixtures, suíte permanente, build, manifesto, segurança e privacidade.
+- Execução reproduzível por npm run verify.
+- Saída inicialmente em JSON; decisão de preservar JSON técnico e buscar resumo humano em evolução futura.
+
+2.15.0 RC2 / 2.15.1 RC
+- Easter egg implementado e refinado para popup compacto próximo ao cursor.
+- atualizaHTML.ps1 criado.
+- HTML Frankenweenie preparado e sincronizado.
+- Testes de release e invariantes reforçados.
+
+2.16.0 RC3–RC5
+- Guard fora da Intranet.
+- RC3: prompt fora da página e abertura sem marcações.
+- RC4: Sim como padrão, Enter confirma, texto em dois parágrafos.
+- RC5: após Sim, foco vai para Editar marcações e seleciona o conteúdo.
+- Dentro da Intranet sem Frequência, comportamento de espera permaneceu inalterado.
+
+Erros/saídas históricas que NÃO devem orientar desenvolvimento:
+- houve uma resposta que, por engano, entregou versão anterior ao pedido de RC3; foi descartada;
+- houve tentativas em que o arquivo parecia escapado pelo leitor; o fonte bruto correto foi recuperado e validado;
+- várias versões intermediárias têm artefatos redundantes em dist. A referência autoritativa é somente RC5 atual.

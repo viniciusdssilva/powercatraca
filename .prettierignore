@@ -1,0 +1,3 @@
+# Archived bookmarklet and literal protected engine are compared byte-for-byte in tests.
+legacy/
+src/domain/motor.js
