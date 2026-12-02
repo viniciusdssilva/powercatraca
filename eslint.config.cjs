@@ -18,7 +18,7 @@ module.exports = defineConfig([
   ]),
   expoConfig,
   {
-    files: ['eslint.config.cjs'],
+    files: ['eslint.config.cjs', 'scripts/verify-motor.cjs'],
     languageOptions: {
       sourceType: 'commonjs',
       globals: { __dirname: 'readonly' },

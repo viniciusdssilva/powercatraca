@@ -1,7 +1,7 @@
 export interface Schedule {
   id: string;
   flexivel: [number, number];
-  almoco: [number, number];
+  almoco: [number, number] | null;
   jornada: number;
   max: number;
 }

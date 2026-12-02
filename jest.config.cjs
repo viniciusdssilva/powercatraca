@@ -1,8 +1,15 @@
+const { dirname } = require('node:path');
+const { verifyMotor } = require('./scripts/verify-motor.cjs');
+verifyMotor();
+
+const expoJestDirectory = dirname(require.resolve('jest-expo/package.json'));
+
 module.exports = {
   projects: [
     {
       displayName: 'unit',
-      testEnvironment: 'node',
+      // Use the Jest 30 environment supplied by Expo, rather than RN's legacy Jest 29 one.
+      testEnvironment: require.resolve('jest-environment-node', { paths: [expoJestDirectory] }),
       testMatch: ['<rootDir>/tests/unit/**/*.test.ts'],
       transform: {
         '^.+\\.[jt]s$': ['babel-jest', { presets: ['babel-preset-expo'] }],

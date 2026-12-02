@@ -8,6 +8,15 @@ This is an Expo/React Native mobile application. Prioritize mobile-first pattern
 - Keep business and calculation logic independent of React Native components and browser APIs.
 - Do not change existing calculation rules without tests that demonstrate preserved behavior.
 
+## MOTOR
+
+- Only change protected MOTOR code with the user's explicit authorization. If a change
+  appears necessary, stop before implementing it and tell the user.
+- An authorized change requires differential tests against the original, an explicit
+  approved hash update, and a record in the application documentation and the final response.
+- Releases and tests must verify the approved SHA-256 before proceeding. UI, chart,
+  storage, integration and build changes must keep the protected implementation intact.
+
 ## Expo has changed — do not trust your training data
 
 Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:

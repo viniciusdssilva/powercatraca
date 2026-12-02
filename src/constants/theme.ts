@@ -5,7 +5,7 @@
 
 import '@/global.css';
 
-import { Platform } from 'react-native';
+import { Platform, type TextStyle } from 'react-native';
 
 export const Colors = {
   light: {
@@ -63,3 +63,46 @@ export const Spacing = {
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80, default: 0 });
 export const MaxContentWidth = 800;
+
+export const PowerCatracaColors = {
+  green: '#009933',
+  darkGreen: '#005E1F',
+  lightGreen: '#eef7f4',
+  blue: '#1E428B',
+  red: '#A50101',
+  gray: '#757575',
+} as const;
+
+export const JourneyColors = {
+  light: {
+    canvas: '#F2F5F3',
+    surface: '#FFFFFF',
+    field: PowerCatracaColors.lightGreen,
+    ink: '#172922',
+    muted: '#466056',
+    line: '#DCE6E0',
+    accent: '#086047',
+    positive: '#086047',
+    error: '#9B2929',
+  },
+  dark: {
+    canvas: '#101916',
+    surface: '#18241F',
+    field: PowerCatracaColors.lightGreen,
+    ink: '#F0F8F4',
+    muted: '#B0C8BD',
+    line: '#31443A',
+    accent: '#8DDBB9',
+    positive: '#8DDBB9',
+    error: '#FFB4AB',
+  },
+} as const;
+
+export const JourneyType = {
+  title: { fontSize: 22, fontWeight: '600' },
+  label: { fontSize: 15, fontWeight: '500' },
+  data: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  summary: { fontSize: 42, fontWeight: '700', fontVariant: ['tabular-nums'] },
+} satisfies Record<string, TextStyle>;
+
+export type JourneyPalette = (typeof JourneyColors)[keyof typeof JourneyColors];

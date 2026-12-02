@@ -39,3 +39,23 @@ de confiabilidade reduzida em modo offline. Auditoria de advisories atualizada
 e teste em dispositivo permanecem pendentes.
 
 Não houve publicação, build remoto nem envio às lojas.
+
+## Revisão de paridade com o RC7
+
+- **Alta, corrigida.** O domínio móvel perdia os saldos de cada cartão e o
+  fallback de Crédito máximo para o fim da faixa. Foi restabelecida a regra
+  efetivamente usada nos cartões do RC7. A projeção Completa continua
+  sem horário quando a jornada não cabe na faixa da tabela ativa.
+- **Média, corrigida.** F1 voltou para saídas com retorno. O editor de tabelas
+  valida os seis campos, aplica predefinições equivalentes imediatamente e
+  mantém os resultados na tabela ativa enquanto o rascunho é inválido.
+- **Cobertura.** Além do hash da função protegida, as comparações usam o fonte
+  RC7, o bookmarklet distribuído e o motor histórico. Os testes com cenários
+  sintéticos cobrem as cinco predefinições e duas tabelas personalizadas.
+  A validação de interface automatizada usa controles simulados.
+- **Segurança e limitações.** A leitura do HTML salvo, o truncamento dos
+  segundos e a rejeição de mensagens de outra origem, data ou sequência foram
+  testados. A WebView iOS usa um armazenamento efêmero, separa cookies da
+  camada de cálculo e é desmontada ao limpar a sessão local. Ainda faltam
+  verificar o fluxo autenticado real, a retenção de cookies no uso contínuo e
+  o comportamento de privacidade em dispositivos antes de disponibilizar o app.
