@@ -144,8 +144,8 @@ export function PortalView({
           loadedDocument.current = null;
           try {
             onMarks(requestId, day, decodeMarksMessage(documentUrl, nativeEvent.data, day));
-          } catch {
-            fail();
+          } catch (issue) {
+            onFailure(requestId, issue);
           }
         }}
       />

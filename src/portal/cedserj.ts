@@ -4,6 +4,15 @@ import { loginPath, marksPath, portalOrigin, readMarksPage } from './read-marks-
 export { loginPath, portalOrigin };
 export const unreadMarks = 'Erro ao obter as marcações';
 
+export class PortalSequenceError extends Error {
+  constructor(records: string) {
+    super(
+      'Confira as entradas e saídas do CEDSERJ. Ajuste os horários no campo de edição e clique em Aplicar.\n' +
+        records,
+    );
+  }
+}
+
 export function localDay(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
@@ -40,7 +49,7 @@ export const readMarksScript = String.raw`
 (() => {
   if (window.top !== window || location.origin !== '${portalOrigin}' || location.pathname !== '${marksPath}') return;
   const result = (${readMarksPage.toString()})(document);
-  window.ReactNativeWebView.postMessage(JSON.stringify(result ?? { kind: 'unreadable' }));
+  window.ReactNativeWebView.postMessage(JSON.stringify(result));
 })(); true;
 `;
 
@@ -67,22 +76,30 @@ export function decodeMarksMessage(url: string, data: unknown, expectedDay: stri
     throw new Error(unreadMarks);
   }
   const entries: unknown[] = message.marks;
-  const times = entries.map((entry, index) => {
+  let previousTime = '';
+  const records = entries.map((entry) => {
     if (!Array.isArray(entry) || entry.length !== 2) throw new Error(unreadMarks);
     const fields: unknown[] = entry;
     const [time, direction] = fields;
     if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time))
       throw new Error(unreadMarks);
-    if (direction !== (index % 2 === 0 ? 'Entrada' : 'Saída')) {
-      throw new Error(
-        'O portal retornou entradas e saídas fora da sequência esperada. Confira os registros antes de aplicá-los. Os valores anteriores foram mantidos.',
-      );
-    }
-    return time;
+    if (direction !== 'Entrada' && direction !== 'Saída') throw new Error(unreadMarks);
+    const orderedTime = time.length === 5 ? `${time}:00` : time;
+    if (orderedTime < previousTime) throw new Error(unreadMarks);
+    previousTime = orderedTime;
+    return { time, direction };
   });
-  try {
-    return parseMarks(times.join(' '));
-  } catch {
-    throw new Error(unreadMarks);
-  }
+  // Jornada has minute precision. Keep opposite directions even in the same minute.
+  const distinct = records.filter(({ time, direction }, index) => {
+    if (index === 0) return true;
+    const previous = records[index - 1];
+    return previous.direction !== direction || previous.time.slice(0, 5) !== time.slice(0, 5);
+  });
+  if (
+    distinct.some(({ direction }, index) => direction !== (index % 2 === 0 ? 'Entrada' : 'Saída'))
+  )
+    throw new PortalSequenceError(
+      records.map(({ time, direction }) => `${time} ${direction}`).join(' · '),
+    );
+  return parseMarks(distinct.map(({ time }) => time).join(' '));
 }

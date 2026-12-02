@@ -47,6 +47,8 @@ jest.mock('@expo/ui', () => {
 jest.mock('@/portal/portal-view', () => {
   const { Pressable, Text, View } =
     jest.requireActual<typeof import('react-native')>('react-native');
+  const { PortalSequenceError } =
+    jest.requireActual<typeof import('@/portal/cedserj')>('@/portal/cedserj');
   return {
     PortalView: ({ requestId, day, onMarks, onFailure }: PortalViewProps) => (
       <View>
@@ -57,6 +59,13 @@ jest.mock('@/portal/portal-view', () => {
             onFailure(requestId);
           }}>
           <Text>Simular falha</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            onFailure(requestId, new PortalSequenceError('09:00:00 Entrada · 09:15:00 Entrada'));
+          }}>
+          <Text>Simular sequência ambígua</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -131,6 +140,11 @@ test('lê ao abrir, preserva edição local no mesmo dia e só a substitui em re
     expect(screen.getByDisplayValue('09:00 (12:00 13:00)')).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Acessar CEDSERJ' }));
     expect(openURL).toHaveBeenCalledWith(`https://app.cedserj.com.br/Marcacoes?datadodia=${day}`);
+    await fireEvent.press(screen.getByRole('button', { name: 'Reler marcações' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Simular sequência ambígua' }));
+    expect(screen.getByText(/09:00:00 Entrada · 09:15:00 Entrada/)).toBeOnTheScreen();
+    expect(screen.queryByText('Erro ao obter as marcações')).toBeNull();
+    expect(screen.getByDisplayValue('09:00 (12:00 13:00)')).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Reler marcações' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Simular resposta' }));
     expect(screen.getByText('Marcações de ponto relidas do site do CEDSERJ')).toBeOnTheScreen();

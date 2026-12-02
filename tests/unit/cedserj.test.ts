@@ -9,6 +9,7 @@ import {
   allowPortalNavigation,
   decodeMarksMessage,
   portalMarksUrl,
+  PortalSequenceError,
   readMarksScript,
 } from '../../src/portal/cedserj';
 import { readWebMarks } from '../../src/portal/reload-web';
@@ -46,6 +47,76 @@ test('a tabela da página salva produz as quatro batidas do dia truncadas em min
   expect(() => readWebMarks('<p>Login</p>', url, date)).toThrow();
   expect(runReader(html, 'https://app.cedserj.com.br/Identity/Account/Login')).toHaveLength(0);
   expect(() => decodeMarksMessage(url, messages[0], '2026-11-25')).toThrow();
+});
+
+test('lê a tabela em ordem decrescente com paginação de uma única página', () => {
+  const html = readFileSync('Marcacoes/exemploMarcacoes.htm', 'utf8');
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  const table = document.querySelector('table');
+  const body = table?.tBodies[0];
+  if (!table || !body) throw new Error('Tabela ausente na página de exemplo.');
+  body.append(...Array.from(body.rows).reverse());
+  table.insertAdjacentHTML(
+    'afterend',
+    '<ul class="pagination"><li class="active"><a href="#">1</a></li>' +
+      '<li class="disabled"><a href="#">Próxima</a></li></ul>',
+  );
+  expect(readWebMarks(document.documentElement.outerHTML, url, date)).toEqual([
+    771, 862, 893, 1160,
+  ]);
+
+  const nextPage = document.querySelector('li.disabled');
+  if (!nextPage) throw new Error('Controle de paginação ausente.');
+  nextPage.classList.remove('disabled');
+  const [message] = runReader(document.documentElement.outerHTML);
+  expect(JSON.parse(message)).toEqual({ kind: 'unreadable', reason: 'tabela-paginada' });
+});
+
+test('aceita um dia explicitamente sem marcações sem tratar erros da tabela como dia vazio', () => {
+  const html = readFileSync('Marcacoes/exemploMarcacoes.htm', 'utf8');
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  const table = document.querySelector('table');
+  const body = table?.tBodies[0];
+  if (!table || !body) throw new Error('Tabela ausente na página de exemplo.');
+  body.innerHTML = '<tr><td colspan="4">Nenhuma marcação encontrada.</td></tr>';
+  expect(readWebMarks(document.documentElement.outerHTML, url, date)).toEqual([]);
+
+  const notice = document.createElement('p');
+  notice.className = 'alert';
+  notice.textContent = 'Nenhum registro encontrado para esta data.';
+  table.replaceWith(notice);
+  expect(readWebMarks(document.documentElement.outerHTML, url, date)).toEqual([]);
+
+  notice.textContent = 'Erro ao carregar os registros.';
+  expect(() => readWebMarks(document.documentElement.outerHTML, url, date)).toThrow();
+});
+
+test('importa batidas repetidas no mesmo minuto sem apagar sentidos opostos', () => {
+  const html = readFileSync('Marcacoes/exemploMarcacoes.htm', 'utf8');
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  const body = document.querySelector('table')?.tBodies[0];
+  if (!body) throw new Error('Tabela ausente na página de exemplo.');
+  body.insertRow(1).innerHTML =
+    '<td>12:51:35</td><td>Entrada</td><td>Catraca</td><td>Acesso Permitido</td>';
+  body.insertRow(2).innerHTML =
+    '<td>12:51:50</td><td>Saída</td><td>Catraca</td><td>Acesso Permitido</td>';
+  body.insertRow(3).innerHTML =
+    '<td>12:51:55</td><td>Entrada</td><td>Catraca</td><td>Acesso Permitido</td>';
+  const page = document.documentElement.outerHTML;
+  const [message] = runReader(page);
+  const expected = [771, 771, 771, 862, 893, 1160];
+  expect(decodeMarksMessage(url, message, date)).toEqual(expected);
+  expect(readWebMarks(page, url, date)).toEqual(expected);
+
+  body.rows[1].cells[0].textContent = '12:56:35';
+  body.deleteRow(3);
+  body.deleteRow(2);
+  expect(() => readWebMarks(document.documentElement.outerHTML, url, date)).toThrow(
+    PortalSequenceError,
+  );
+  expect(() => readWebMarks(document.documentElement.outerHTML, url, date)).toThrow(
+    '12:51:13 Entrada · 12:56:35 Entrada · 14:22:49 Saída',
+  );
 });
 
 test('rejeita origens e páginas fora do fluxo, bem como marcações ambíguas ou inválidas', () => {

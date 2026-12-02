@@ -9,7 +9,7 @@ import {
   type DayMarks,
 } from '@/domain/day-marks';
 import { formatMarks, parseMarks, toggleServiceExit } from '@/domain/journey';
-import { localDay, portalMarksUrl } from '@/portal/cedserj';
+import { localDay, portalMarksUrl, PortalSequenceError } from '@/portal/cedserj';
 import { reloadWebMarks } from '@/portal/reload-web';
 import { loadDayMarks, saveDayMarks } from '@/storage/journey-storage';
 
@@ -20,7 +20,7 @@ interface Reading {
   controller: AbortController;
 }
 
-type ReadingState = 'idle' | 'loading' | 'login' | 'success' | 'failed';
+type ReadingState = 'idle' | 'loading' | 'login' | 'success' | 'failed' | 'review';
 
 export function useDayMarks(refreshTime: () => void) {
   const [record, setRecord] = useState(emptyMarks);
@@ -89,6 +89,19 @@ export function useDayMarks(refreshTime: () => void) {
     return true;
   }, []);
 
+  const fail = useCallback(
+    (id: number, issue?: unknown) => {
+      const request = pending.current;
+      if (request?.id !== id) return;
+      if (issue instanceof PortalSequenceError) {
+        if (finishReading(request, 'review')) setError(issue.message);
+      } else if (finishReading(request, 'failed') && process.env.EXPO_OS === 'web') {
+        retryOnReturn.current = { replaceManual: request.replaceManual, armed: false };
+      }
+    },
+    [finishReading],
+  );
+
   const receive = useCallback(
     (request: Reading, incoming: number[]) => {
       const today = localDay(new Date());
@@ -131,11 +144,9 @@ export function useDayMarks(refreshTime: () => void) {
         setReading(request);
         return;
       }
-      const failWeb = () => {
-        if (finishReading(request, 'failed'))
-          retryOnReturn.current = { replaceManual, armed: false };
-      };
-      const timeout = setTimeout(failWeb, 10000);
+      const timeout = setTimeout(() => {
+        fail(request.id);
+      }, 30000);
       void reloadWebMarks(day, request.controller.signal)
         .then((incoming) => {
           if (incoming === 'login') {
@@ -143,12 +154,14 @@ export function useDayMarks(refreshTime: () => void) {
               retryOnReturn.current = { replaceManual, armed: false };
           } else receive(request, incoming);
         })
-        .catch(failWeb)
+        .catch((issue: unknown) => {
+          fail(request.id, issue);
+        })
         .finally(() => {
           clearTimeout(timeout);
         });
     },
-    [finishReading, receive, syncDay],
+    [fail, finishReading, receive, syncDay],
   );
 
   useEffect(() => {
@@ -182,13 +195,6 @@ export function useDayMarks(refreshTime: () => void) {
       if (request?.id === id && request.day === day) receive(request, incoming);
     },
     [receive],
-  );
-  const fail = useCallback(
-    (id: number) => {
-      const request = pending.current;
-      if (request?.id === id) finishReading(request, 'failed');
-    },
-    [finishReading],
   );
   const showLogin = useCallback((id: number) => {
     if (pending.current?.id === id) setPortalLogin(true);

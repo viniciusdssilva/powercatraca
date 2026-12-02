@@ -3,16 +3,26 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { chromium } from 'playwright';
+import { chromium, errors } from 'playwright';
 import portal from '../src/portal/read-marks-page.cjs';
 
 const { portalOrigin, marksPath, loginPath, localMarksPath, localReaderFlag, readMarksPage } =
   portal;
 const appOrigin = 'http://localhost:8081';
-const evaluateMarks = `location.origin === ${JSON.stringify(portalOrigin)} &&
-  location.pathname === ${JSON.stringify(marksPath)}
-    ? (${readMarksPage.toString()})(document)
-    : null`;
+// The portal's footer comes after the server-rendered table and before its scripts.
+const waitForMarks = `(() => {
+  if (location.origin !== ${JSON.stringify(portalOrigin)} ||
+      location.pathname.toLowerCase() !== ${JSON.stringify(marksPath.toLowerCase())})
+    return { kind: 'unreadable', reason: 'pagina-alterada' };
+  if (document.readyState === 'loading' && !document.querySelector('footer.footer'))
+    return false;
+  return (${readMarksPage.toString()})(document);
+})()`;
+
+function readingFailure(reason, status = 502) {
+  console.warn(`[CEDSERJ] ${reason}`);
+  return { status };
+}
 
 function portIsOpen() {
   return new Promise((resolve) => {
@@ -120,16 +130,30 @@ async function start() {
       }
       const target = new URL(marksPath, portalOrigin);
       target.searchParams.set('datadodia', day);
-      await portalPage.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 7500 });
-      const pageUrl = new URL(portalPage.url());
-      if (pageUrl.origin !== portalOrigin) return { status: 502 };
-      if (pageUrl.pathname === loginPath) {
+      const navigation = await portalPage.goto(target.href, {
+        waitUntil: 'commit',
+        timeout: 18000,
+      });
+      if (!navigation) return readingFailure('navegacao-sem-resposta');
+      const pageUrl = new URL(navigation.url());
+      if (pageUrl.origin !== portalOrigin) return readingFailure('redirecionamento-externo');
+      if (pageUrl.pathname.toLowerCase() === loginPath.toLowerCase() && navigation.ok()) {
         await portalPage.bringToFront();
         return { status: 401 };
       }
-      if (pageUrl.pathname !== marksPath) return { status: 502 };
-      const payload = await portalPage.evaluate(evaluateMarks);
-      return payload?.day === day ? { status: 200, json: payload } : { status: 502 };
+      if (!navigation.ok()) return readingFailure(`portal-http-${navigation.status()}`);
+      if (pageUrl.pathname.toLowerCase() !== marksPath.toLowerCase())
+        return readingFailure('redirecionamento-no-portal');
+
+      const handle = await portalPage.waitForFunction(waitForMarks, undefined, {
+        polling: 100,
+        timeout: 8000,
+      });
+      const payload = await handle.jsonValue();
+      await handle.dispose();
+      if (payload.kind !== 'marks') return readingFailure(payload.reason);
+      if (payload.day !== day) return readingFailure('data-divergente');
+      return { status: 200, json: payload };
     }
 
     await appPage.route(
@@ -149,7 +173,11 @@ async function start() {
           return;
         }
         pending ??= read(day)
-          .catch(() => ({ status: 502 }))
+          .catch((error) => {
+            if (error instanceof errors.TimeoutError) return readingFailure('tempo-esgotado', 504);
+            const networkError = /\bnet::(ERR_[A-Z0-9_]+)\b/.exec(error?.message);
+            return readingFailure(networkError ? `rede-${networkError[1]}` : 'falha-na-aba');
+          })
           .finally(() => {
             pending = undefined;
           });

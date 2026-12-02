@@ -52,6 +52,9 @@ O app consulta `https://app.cedserj.com.br/Marcacoes` ao abrir e ao acionar
 login quando falta uma sessão. O armazenamento de sessão da WebView é gerenciado
 pelo sistema e pelo portal. O aplicativo recebe apenas data, horário e sentido
 das batidas admitidas, com validação da página, do domínio e da sequência.
+Batidas consecutivas no mesmo minuto e no mesmo sentido são consideradas uma
+só. Se a sequência continuar ambígua, a tela mostra os registros do portal
+para conferência e preserva as marcações já aplicadas.
 No Android, a leitura exige o canal da WebView que informa a origem da mensagem.
 
 Na web, a consulta HTTPS usa os cookies do navegador e depende das políticas de
