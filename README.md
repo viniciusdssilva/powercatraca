@@ -1,56 +1,24 @@
-# Welcome to your Expo app 👋
+# PowerCatraca
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Aplicativo Expo para calcular a jornada com marcações manuais ou consultadas no CEDSERJ. O cálculo e o armazenamento da jornada são locais.
 
-## Get started
+## Teste e desenvolvimento
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+Use Node.js 24 e Git. Instale as versões do lockfile e rode a mesma verificação executada no CI.
 
 ```bash
-npm run reset-project
+npm ci
+npm run check
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+A tela interna do CEDSERJ exige uma build nativa do próprio app. Em desenvolvimento, use `npm run ios` ou `npm run android` para compilar no respectivo SDK. Se já houver projetos nativos com configurações locais, use `npx expo prebuild --no-clean` para atualizá-los sem recriar os diretórios.
 
-### Other setup steps
+Para a interface web, use `npm run web`. Em macOS ou Windows, `npm run web:cedserj` habilita a consulta local com um perfil dedicado do Microsoft Edge. O fluxo web comum depende das permissões de acesso que o portal oferece ao navegador.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## Documentação
 
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- [Retomada em outro computador ou ferramenta de IA](docs/retomada.md)
+- [Requisitos funcionais](docs/requirements.md)
+- [Revisão de qualidade e segurança](docs/quality-review.md)
+- [Privacidade e segurança](docs/privacy-and-security.md)
+- [Arquitetura móvel](docs/mobile-architecture.md)

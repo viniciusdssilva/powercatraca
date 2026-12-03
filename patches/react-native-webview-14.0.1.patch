@@ -1,0 +1,881 @@
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/PortalPolicy.java b/android/src/main/java/com/reactnativecommunity/webview/PortalPolicy.java
+new file mode 100644
+--- /dev/null
++++ b/android/src/main/java/com/reactnativecommunity/webview/PortalPolicy.java
+@@ -0,0 +1,65 @@
++package com.reactnativecommunity.webview;
++
++import java.net.URI;
++import java.net.URISyntaxException;
++import java.util.Locale;
++import java.util.Set;
++
++final class PortalPolicy {
++    static final String ORIGIN = "https://app.cedserj.com.br";
++    private static final String HOST = "app.cedserj.com.br";
++    private static final Set<String> RESOURCE_CDNS = Set.of(
++        "cdn.jsdelivr.net",
++        "cdnjs.cloudflare.com",
++        "cdn.datatables.net",
++        "code.jquery.com");
++
++    private static URI portalUri(String value) {
++        if (value == null) return null;
++        try {
++            URI uri = new URI(value);
++            return "https".equals(uri.getScheme()) && HOST.equals(uri.getRawAuthority()) ? uri : null;
++        } catch (URISyntaxException ignored) {
++            return null;
++        }
++    }
++
++    static boolean allowsResource(String value) {
++        return portalUri(value) != null;
++    }
++
++    static boolean allowsSubresource(String value, String method) {
++        if (allowsResource(value)) return true;
++        if (value == null || !("GET".equals(method) || "HEAD".equals(method))) return false;
++        if (value.startsWith("data:image/svg+xml,")) return true;
++        try {
++            URI uri = new URI(value);
++            String authority = uri.getRawAuthority();
++            return "https".equals(uri.getScheme()) && authority != null
++                && RESOURCE_CDNS.contains(authority);
++        } catch (URISyntaxException ignored) {
++            return false;
++        }
++    }
++
++    private static String path(URI uri) {
++        return uri.getRawPath().replaceFirst("/$", "").toLowerCase(Locale.ROOT);
++    }
++
++    static boolean isMarks(String value) {
++        URI uri = portalUri(value);
++        return uri != null && "/marcacoes".equals(path(uri));
++    }
++
++    static boolean allowsNavigation(String value, String method) {
++        URI uri = portalUri(value);
++        if (uri == null) return false;
++        String path = path(uri);
++        if ("/identity/account/login".equals(path)) {
++            return "GET".equals(method) || "POST".equals(method);
++        }
++        return "GET".equals(method)
++            && (path.isEmpty() || "/home".equals(path) || "/home/index".equals(path)
++                || "/marcacoes".equals(path));
++    }
++}
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
+@@ -1,8 +1,5 @@
+ package com.reactnativecommunity.webview;
+ 
+-import android.Manifest;
+-import android.app.Activity;
+-import android.content.pm.PackageManager;
+ import android.net.Uri;
+ import android.os.Message;
+ import android.view.Gravity;
+@@ -14,24 +11,15 @@
+ import android.webkit.ValueCallback;
+ import android.webkit.WebChromeClient;
+ import android.webkit.WebView;
+-import android.webkit.WebViewClient;
+ import android.widget.FrameLayout;
+ 
+-import androidx.core.content.ContextCompat;
+ 
+ import com.facebook.react.bridge.Arguments;
+ import com.facebook.react.bridge.LifecycleEventListener;
+ import com.facebook.react.bridge.WritableMap;
+-import com.facebook.react.common.build.ReactBuildConfig;
+-import com.facebook.react.modules.core.PermissionAwareActivity;
+-import com.facebook.react.modules.core.PermissionListener;
+ import com.facebook.react.uimanager.UIManagerHelper;
+ import com.reactnativecommunity.webview.events.TopLoadingProgressEvent;
+-import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
+ 
+-import java.util.ArrayList;
+-import java.util.Collections;
+-import java.util.List;
+ 
+ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEventListener {
+     protected static final FrameLayout.LayoutParams FULLSCREEN_LAYOUT_PARAMS = new FrameLayout.LayoutParams(
+@@ -45,33 +33,10 @@
+             View.SYSTEM_UI_FLAG_IMMERSIVE |
+             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+ 
+-    protected static final int COMMON_PERMISSION_REQUEST = 3;
+-
+     protected RNCWebView mWebView;
+ 
+     protected View mVideoView;
+     protected WebChromeClient.CustomViewCallback mCustomViewCallback;
+-
+-    /*
+-     * - Permissions -
+-     * As native permissions are asynchronously handled by the PermissionListener, many fields have
+-     * to be stored to send permissions results to the webview
+-     */
+-
+-    // Webview camera & audio permission callback
+-    protected PermissionRequest permissionRequest;
+-    // Webview camera & audio permission already granted
+-    protected List<String> grantedPermissions;
+-
+-    // Webview geolocation permission callback
+-    protected GeolocationPermissions.Callback geolocationPermissionCallback;
+-    // Webview geolocation permission origin callback
+-    protected String geolocationPermissionOrigin;
+-
+-    // true if native permissions dialog is shown, false otherwise
+-    protected boolean permissionsRequestShown = false;
+-    // Pending Android permissions for the next request
+-    protected List<String> pendingPermissions = new ArrayList<>();
+ 
+     protected RNCWebView.ProgressChangedFilter progressChangedFilter = null;
+     protected boolean mAllowsProtectedMedia = false;
+@@ -84,39 +49,14 @@
+ 
+     @Override
+     public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+-
+-        final WebView newWebView = new WebView(view.getContext());
+-
+-        if(mHasOnOpenWindowEvent) {
+-            newWebView.setWebViewClient(new WebViewClient(){
+-            @Override
+-            public boolean shouldOverrideUrlLoading (WebView subview, String url) {
+-                WritableMap event = Arguments.createMap();
+-                event.putString("targetUrl", url);
+-
+-                ((RNCWebView) view).dispatchEvent(
+-                    view,
+-                    new TopOpenWindowEvent(RNCWebViewWrapper.getReactTagFromWebView(view), event)
+-                );
+-
+-                return true;
+-            }
+-            });
+-        }
+-
+-        final WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+-        transport.setWebView(newWebView);
+-        resultMsg.sendToTarget();
+-
+-        return true;
++        RNCWebViewClient client = mWebView.getRNCWebViewClient();
++        if (client != null) client.reportPortalFailure(view);
++        return false;
+     }
+ 
+     @Override
+     public boolean onConsoleMessage(ConsoleMessage message) {
+-        if (ReactBuildConfig.DEBUG) {
+-            return super.onConsoleMessage(message);
+-        }
+-        // Ignore console logs in non debug builds.
++        // Portal content may include personal data even in a development build.
+         return true;
+     }
+ 
+@@ -130,7 +70,7 @@
+         int reactTag = RNCWebViewWrapper.getReactTagFromWebView(webView);
+         WritableMap event = Arguments.createMap();
+         event.putDouble("target", reactTag);
+-        event.putString("title", webView.getTitle());
++        event.putString("title", "");
+         event.putString("url", url);
+         event.putBoolean("canGoBack", webView.canGoBack());
+         event.putBoolean("canGoForward", webView.canGoForward());
+@@ -141,184 +81,19 @@
+ 
+     @Override
+     public void onPermissionRequest(final PermissionRequest request) {
+-
+-        grantedPermissions = new ArrayList<>();
+-
+-        ArrayList<String> requestedAndroidPermissions = new ArrayList<>();
+-        for (String requestedResource : request.getResources()) {
+-            String androidPermission = null;
+-
+-            if (requestedResource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+-                androidPermission = Manifest.permission.RECORD_AUDIO;
+-            } else if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+-                androidPermission = Manifest.permission.CAMERA;
+-            } else if(requestedResource.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+-                if (mAllowsProtectedMedia) {
+-                  grantedPermissions.add(requestedResource);
+-                } else {
+-                  /**
+-                   * Legacy handling (Kept in case it was working under some conditions (given Android version or something))
+-                   *
+-                   * Try to ask user to grant permission using Activity.requestPermissions
+-                   *
+-                   * Find more details here: https://github.com/react-native-webview/react-native-webview/pull/2732
+-                   */
+-                  androidPermission = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID;
+-                }            }
+-            // TODO: RESOURCE_MIDI_SYSEX, RESOURCE_PROTECTED_MEDIA_ID.
+-            if (androidPermission != null) {
+-                if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), androidPermission) == PackageManager.PERMISSION_GRANTED) {
+-                    grantedPermissions.add(requestedResource);
+-                } else {
+-                    requestedAndroidPermissions.add(androidPermission);
+-                }
+-            }
+-        }
+-
+-        // If all the permissions are already granted, send the response to the WebView synchronously
+-        if (requestedAndroidPermissions.isEmpty()) {
+-            request.grant(grantedPermissions.toArray(new String[0]));
+-            grantedPermissions = null;
+-            return;
+-        }
+-
+-        // Otherwise, ask to Android System for native permissions asynchronously
+-
+-        this.permissionRequest = request;
+-
+-        requestPermissions(requestedAndroidPermissions);
++        request.deny();
+     }
+ 
+ 
+     @Override
+     public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+-
+-        if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+-                != PackageManager.PERMISSION_GRANTED) {
+-
+-            /*
+-             * Keep the trace of callback and origin for the async permission request
+-             */
+-            geolocationPermissionCallback = callback;
+-            geolocationPermissionOrigin = origin;
+-
+-            requestPermissions(Collections.singletonList(Manifest.permission.ACCESS_FINE_LOCATION));
+-
+-        } else {
+-            callback.invoke(origin, true, false);
+-        }
++        callback.invoke(origin, false, false);
+     }
+-
+-    private PermissionAwareActivity getPermissionAwareActivity() {
+-        Activity activity = this.mWebView.getThemedReactContext().getCurrentActivity();
+-        if (activity == null) {
+-            throw new IllegalStateException("Tried to use permissions API while not attached to an Activity.");
+-        } else if (!(activity instanceof PermissionAwareActivity)) {
+-            throw new IllegalStateException("Tried to use permissions API but the host Activity doesn't implement PermissionAwareActivity.");
+-        }
+-        return (PermissionAwareActivity) activity;
+-    }
+-
+-    private synchronized void requestPermissions(List<String> permissions) {
+-
+-        /*
+-         * If permissions request dialog is displayed on the screen and another request is sent to the
+-         * activity, the last permission asked is skipped. As a work-around, we use pendingPermissions
+-         * to store next required permissions.
+-         */
+-
+-        if (permissionsRequestShown) {
+-            pendingPermissions.addAll(permissions);
+-            return;
+-        }
+-
+-        PermissionAwareActivity activity = getPermissionAwareActivity();
+-        permissionsRequestShown = true;
+-
+-        activity.requestPermissions(
+-                permissions.toArray(new String[0]),
+-                COMMON_PERMISSION_REQUEST,
+-                webviewPermissionsListener
+-        );
+-
+-        // Pending permissions have been sent, the list can be cleared
+-        pendingPermissions.clear();
+-    }
+-
+-
+-    private PermissionListener webviewPermissionsListener = (requestCode, permissions, grantResults) -> {
+-
+-        permissionsRequestShown = false;
+-
+-        /*
+-         * As a "pending requests" approach is used, requestCode cannot help to define if the request
+-         * came from geolocation or camera/audio. This is why shouldAnswerToPermissionRequest is used
+-         */
+-        boolean shouldAnswerToPermissionRequest = false;
+-
+-        for (int i = 0; i < permissions.length; i++) {
+-
+-            String permission = permissions[i];
+-            boolean granted = grantResults[i] == PackageManager.PERMISSION_GRANTED;
+-
+-            if (permission.equals(Manifest.permission.ACCESS_FINE_LOCATION)
+-                    && geolocationPermissionCallback != null
+-                    && geolocationPermissionOrigin != null) {
+-
+-                if (granted) {
+-                    geolocationPermissionCallback.invoke(geolocationPermissionOrigin, true, false);
+-                } else {
+-                    geolocationPermissionCallback.invoke(geolocationPermissionOrigin, false, false);
+-                }
+-
+-                geolocationPermissionCallback = null;
+-                geolocationPermissionOrigin = null;
+-            }
+-
+-            if (permission.equals(Manifest.permission.RECORD_AUDIO)) {
+-                if (granted && grantedPermissions != null) {
+-                    grantedPermissions.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+-                }
+-                shouldAnswerToPermissionRequest = true;
+-            }
+-
+-            if (permission.equals(Manifest.permission.CAMERA)) {
+-                if (granted && grantedPermissions != null) {
+-                    grantedPermissions.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+-                }
+-                shouldAnswerToPermissionRequest = true;
+-            }
+-
+-            if (permission.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+-                if (granted && grantedPermissions != null) {
+-                    grantedPermissions.add(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID);
+-                }
+-                shouldAnswerToPermissionRequest = true;
+-            }
+-        }
+-
+-        if (shouldAnswerToPermissionRequest
+-                && permissionRequest != null
+-                && grantedPermissions != null) {
+-            permissionRequest.grant(grantedPermissions.toArray(new String[0]));
+-            permissionRequest = null;
+-            grantedPermissions = null;
+-        }
+-
+-        if (!pendingPermissions.isEmpty()) {
+-            requestPermissions(pendingPermissions);
+-            return false;
+-        }
+-
+-        return true;
+-    };
+ 
+     @Override
+     public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+-        String[] acceptTypes = fileChooserParams.getAcceptTypes();
+-        boolean allowMultiple = fileChooserParams.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+-
+-        return this.mWebView.getThemedReactContext().getNativeModule(RNCWebViewModule.class).startPhotoPickerIntent(filePathCallback, acceptTypes, allowMultiple, fileChooserParams.isCaptureEnabled());
++        filePathCallback.onReceiveValue(null);
++        return true;
+     }
+ 
+     @Override
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -9,7 +9,6 @@
+ import android.view.MenuItem;
+ import android.view.MotionEvent;
+ import android.view.View;
+-import android.webkit.JavascriptInterface;
+ import android.webkit.ValueCallback;
+ import android.webkit.WebChromeClient;
+ import android.webkit.WebView;
+@@ -54,8 +53,6 @@
+     protected @Nullable
+     String injectedJSBeforeContentLoaded;
+     protected static final String JAVASCRIPT_INTERFACE = "ReactNativeWebView";
+-    protected @Nullable
+-    RNCWebViewBridge fallbackBridge;
+     protected @Nullable
+     WebViewCompat.WebMessageListener bridgeListener = null;
+ 
+@@ -253,22 +250,22 @@
+             this.bridgeListener = new WebViewCompat.WebMessageListener() {
+               @Override
+               public void onPostMessage(@NonNull WebView view, @NonNull WebMessageCompat message, @NonNull Uri sourceOrigin, boolean isMainFrame, @NonNull JavaScriptReplyProxy replyProxy) {
+-                RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());
++                if (!isMainFrame || !PortalPolicy.ORIGIN.equals(sourceOrigin.toString())) return;
++                String documentUrl = view.getUrl();
++                if (PortalPolicy.isMarks(documentUrl)) {
++                  RNCWebView.this.onMessage(message.getData(), documentUrl);
++                }
+               }
+             };
+             WebViewCompat.addWebMessageListener(
+               webView,
+               JAVASCRIPT_INTERFACE,
+-              Set.of("*"),
++              Set.of(PortalPolicy.ORIGIN),
+               this.bridgeListener
+             );
+           }
+-        } else {
+-          if (fallbackBridge == null) {
+-            fallbackBridge = new RNCWebViewBridge(webView);
+-            addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
+-          }
+-        }
++        }
++        // The legacy bridge cannot attest the origin or frame.
+         injectJavascriptObject();
+     }
+ 
+@@ -430,30 +427,6 @@
+       return this.getThemedReactContext().getReactApplicationContext();
+   }
+ 
+-  protected class RNCWebViewBridge {
+-        private String TAG = "RNCWebViewBridge";
+-        RNCWebView mWebView;
+-
+-        RNCWebViewBridge(RNCWebView c) {
+-          mWebView = c;
+-        }
+-
+-        /**
+-         * This method is called whenever JavaScript running within the web view calls:
+-         * - window[JAVASCRIPT_INTERFACE].postMessage
+-         */
+-        @JavascriptInterface
+-        public void postMessage(String message) {
+-            if (mWebView.getMessagingEnabled()) {
+-                // Post to main thread because `mWebView.getUrl()` requires to be executed on main.
+-                mWebView.post(() -> mWebView.onMessage(message, mWebView.getUrl()));
+-            } else {
+-                FLog.w(TAG, "ReactNativeWebView.postMessage method was called but messaging is disabled. Pass an onMessage handler to the WebView.");
+-            }
+-        }
+-    }
+-
+-
+     protected static class ProgressChangedFilter {
+         private boolean waitingForCommandLoadUrl = false;
+ 
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+@@ -9,6 +9,8 @@
+ import android.webkit.RenderProcessGoneDetail;
+ import android.webkit.SslErrorHandler;
+ import android.webkit.WebResourceRequest;
++import android.webkit.WebResourceResponse;
++import java.io.ByteArrayInputStream;
+ import android.webkit.WebResourceResponse;
+ import android.webkit.WebView;
+ import android.webkit.WebViewClient;
+@@ -49,10 +51,8 @@
+     @Override
+     public void onPageFinished(WebView webView, String url) {
+         super.onPageFinished(webView, url);
+-        String cookies = CookieManager.getInstance().getCookie(url);
+-        if (cookies != null) {
+-            CookieManager.getInstance().flush();
+-        }
++        // Persist the WebView-managed session without reading cookie values.
++        if (PortalPolicy.allowsResource(url)) CookieManager.getInstance().flush();
+ 
+         if (!mLastLoadFailed) {
+             RNCWebView reactWebView = (RNCWebView) webView;
+@@ -85,6 +85,14 @@
+ 
+     @Override
+     public boolean shouldOverrideUrlLoading(WebView view, String url) {
++        return shouldOverridePortalNavigation(view, url, "GET");
++    }
++
++    private boolean shouldOverridePortalNavigation(WebView view, String url, String method) {
++        if (!PortalPolicy.allowsNavigation(url, method)) {
++            reportPortalFailure(view);
++            return true;
++        }
+         final RNCWebView rncWebView = (RNCWebView) view;
+         final boolean isJsDebugging = rncWebView.getReactApplicationContext().getJavaScriptContextHolder().get() == 0;
+ 
+@@ -103,9 +111,10 @@
+                     final long startTime = SystemClock.elapsedRealtime();
+                     while (lockObject.get() == RNCWebViewModuleImpl.ShouldOverrideUrlLoadingLock.ShouldOverrideCallbackState.UNDECIDED) {
+                         if (SystemClock.elapsedRealtime() - startTime > SHOULD_OVERRIDE_URL_LOADING_TIMEOUT) {
+-                            FLog.w(TAG, "Did not receive response to shouldOverrideUrlLoading in time, defaulting to allow loading.");
++                            FLog.w(TAG, "Did not receive response to shouldOverrideUrlLoading in time, blocking navigation.");
+                             RNCWebViewModuleImpl.shouldOverrideUrlLoadingLock.removeLock(lockIdentifier);
+-                            return false;
++                            reportPortalFailure(view);
++                            return true;
+                         }
+                         lockObject.wait(SHOULD_OVERRIDE_URL_LOADING_TIMEOUT);
+                     }
+@@ -113,7 +122,9 @@
+             } catch (InterruptedException e) {
+                 FLog.e(TAG, "shouldOverrideUrlLoading was interrupted while waiting for result.", e);
+                 RNCWebViewModuleImpl.shouldOverrideUrlLoadingLock.removeLock(lockIdentifier);
+-                return false;
++                Thread.currentThread().interrupt();
++                reportPortalFailure(view);
++                return true;
+             }
+ 
+             final boolean shouldOverride = lockObject.get() == RNCWebViewModuleImpl.ShouldOverrideUrlLoadingLock.ShouldOverrideCallbackState.SHOULD_OVERRIDE;
+@@ -134,8 +145,32 @@
+ 
+     @Override
+     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+-        final String url = request.getUrl().toString();
+-        return this.shouldOverrideUrlLoading(view, url);
++        if (!request.isForMainFrame()) return true;
++        return shouldOverridePortalNavigation(view, request.getUrl().toString(), request.getMethod());
++    }
++
++    @Override
++    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
++        String url = request.getUrl().toString();
++        boolean mainFrame = request.isForMainFrame();
++        boolean allowed = mainFrame
++            ? PortalPolicy.allowsNavigation(url, request.getMethod())
++            : PortalPolicy.allowsSubresource(url, request.getMethod());
++        if (allowed) return null;
++        if (mainFrame) view.post(() -> reportPortalFailure(view));
++        return new WebResourceResponse(
++            "text/plain", "UTF-8", 403, "Forbidden", java.util.Collections.emptyMap(),
++            new ByteArrayInputStream(new byte[0]));
++    }
++
++    void reportPortalFailure(WebView view) {
++        int reactTag = RNCWebViewWrapper.getReactTagFromWebView(view);
++        WritableMap event = createWebViewEvent(view, PortalPolicy.ORIGIN);
++        event.putDouble("code", ERROR_UNSUPPORTED_SCHEME);
++        event.putString("description", "Navigation blocked by the portal policy.");
++        com.facebook.react.uimanager.events.EventDispatcher dispatcher =
++            UIManagerHelper.getEventDispatcherForReactTag((ReactContext) view.getContext(), reactTag);
++        if (dispatcher != null) dispatcher.dispatchEvent(new TopLoadingErrorEvent(reactTag, event));
+     }
+ 
+     @Override
+@@ -308,7 +343,7 @@
+         // like onPageFinished
+         event.putString("url", url);
+         event.putBoolean("loading", !mLastLoadFailed && webView.getProgress() != 100);
+-        event.putString("title", webView.getTitle());
++        event.putString("title", "");
+         event.putBoolean("canGoBack", webView.canGoBack());
+         event.putBoolean("canGoForward", webView.canGoForward());
+         return event;
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -1,20 +1,16 @@
+ package com.reactnativecommunity.webview
+ 
+-import android.app.DownloadManager
+ import android.content.pm.ActivityInfo
+ import android.graphics.Bitmap
+ import android.graphics.Color
+-import android.net.Uri
+ import android.os.Build
+-import android.os.Environment
+-import android.util.Log
+ import android.view.View
+ import android.view.ViewGroup
+ import android.view.WindowManager
+ import android.webkit.CookieManager
+-import android.webkit.DownloadListener
+ import android.webkit.WebSettings
+ import android.webkit.WebView
++import androidx.webkit.ServiceWorkerControllerCompat
+ import androidx.webkit.WebSettingsCompat
+ import androidx.webkit.WebViewFeature
+ import com.facebook.react.bridge.ReadableArray
+@@ -25,8 +21,6 @@
+ import org.json.JSONException
+ import org.json.JSONObject
+ import java.io.UnsupportedEncodingException
+-import java.net.MalformedURLException
+-import java.net.URL
+ import java.util.Locale
+ 
+ val invalidCharRegex = "[\\\\/%\"]".toRegex()
+@@ -36,7 +30,6 @@
+         const val NAME = "RNCWebView"
+     }
+ 
+-    private val TAG = "RNCWebViewManagerImpl"
+     private var mWebViewConfig: RNCWebViewConfig = RNCWebViewConfig { webView: WebView? -> }
+     private var mAllowsFullscreenVideo = false
+     private var mAllowsProtectedMedia = false
+@@ -82,6 +75,9 @@
+         settings.allowFileAccessFromFileURLs = false
+         settings.allowUniversalAccessFromFileURLs = false
+         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
++        if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BLOCK_NETWORK_LOADS)) {
++            ServiceWorkerControllerCompat.getInstance().serviceWorkerWebSettings.blockNetworkLoads = true
++        }
+ 
+         // Fixes broken full-screen modals/galleries due to body height being 0.
+         webView.layoutParams = ViewGroup.LayoutParams(
+@@ -91,50 +87,9 @@
+         if (ReactBuildConfig.DEBUG) {
+             WebView.setWebContentsDebuggingEnabled(true)
+         }
+-        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+-            val module = webView.reactApplicationContext.getNativeModule(RNCWebViewModule::class.java) ?: return@DownloadListener
+-            val request: DownloadManager.Request = try {
+-                DownloadManager.Request(Uri.parse(url))
+-            } catch (e: IllegalArgumentException) {
+-                Log.w(TAG, "Unsupported URI, aborting download", e)
+-                return@DownloadListener
+-            }
+-            var fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+-
+-            // Sanitize filename by replacing invalid characters with "_"
+-            fileName = fileName.replace(invalidCharRegex, "_")
+-
+-            val downloadMessage = "Downloading $fileName"
+-
+-            //Attempt to add cookie, if it exists
+-            var urlObj: URL? = null
+-            try {
+-                urlObj = URL(url)
+-                val baseUrl = urlObj.protocol + "://" + urlObj.host
+-                val cookie = CookieManager.getInstance().getCookie(baseUrl)
+-                request.addRequestHeader("Cookie", cookie)
+-            } catch (e: MalformedURLException) {
+-                Log.w(TAG, "Error getting cookie for DownloadManager", e)
+-            }
+-
+-            //Finish setting up request
+-            request.addRequestHeader("User-Agent", userAgent)
+-            request.setTitle(fileName)
+-            request.setDescription(downloadMessage)
+-            request.allowScanningByMediaScanner()
+-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+-            module.setDownloadRequest(request)
+-            if (module.grantFileDownloaderPermissions(
+-                    getDownloadingMessageOrDefault(),
+-                    getLackPermissionToDownloadMessageOrDefault()
+-                )
+-            ) {
+-                module.downloadFile(
+-                    getDownloadingMessageOrDefault()
+-                )
+-            }
+-        })
++        webView.setDownloadListener { _, _, _, _, _ ->
++            webView.rncWebViewClient?.reportPortalFailure(webView)
++        }
+         return RNCWebViewWrapper(context, webView)
+     }
+ 
+diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
+--- a/apple/RNCWebViewImpl.m
++++ b/apple/RNCWebViewImpl.m
+@@ -20,6 +20,40 @@
+ static NSTimer *keyboardTimer;
+ static NSString *const HistoryShimName = @"ReactNativeHistoryShim";
+ static NSString *const MessageHandlerName = @"ReactNativeWebView";
++static NSString *const PortalRuleListIdentifier = @"PowerCatracaPortal-v2";
++static NSString *const PortalRuleListJSON =
++  @"["
++   "{\"trigger\":{\"url-filter\":\"^https?://\"},\"action\":{\"type\":\"block\"}},"
++   "{\"trigger\":{\"url-filter\":\"^wss?://\"},\"action\":{\"type\":\"block\"}},"
++   "{\"trigger\":{\"url-filter\":\"^https://app\\\\.cedserj\\\\.com\\\\.br/\"},"
++    "\"action\":{\"type\":\"ignore-previous-rules\"}}"
++   ",{\"trigger\":{\"url-filter\":\"^https://cdn\\\\.jsdelivr\\\\.net/\",\"resource-type\":[\"style-sheet\",\"script\",\"font\",\"image\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}"
++   ",{\"trigger\":{\"url-filter\":\"^https://cdnjs\\\\.cloudflare\\\\.com/\",\"resource-type\":[\"style-sheet\",\"script\",\"font\",\"image\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}"
++   ",{\"trigger\":{\"url-filter\":\"^https://cdn\\\\.datatables\\\\.net/\",\"resource-type\":[\"style-sheet\",\"script\",\"font\",\"image\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}"
++   ",{\"trigger\":{\"url-filter\":\"^https://code\\\\.jquery\\\\.com/\",\"resource-type\":[\"style-sheet\",\"script\",\"font\",\"image\"]},\"action\":{\"type\":\"ignore-previous-rules\"}}"
++   "]";
++
++static NSString *PortalPath(NSURL *url) {
++  if (!url) return nil;
++  NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
++  if (![parts.scheme isEqualToString:@"https"] ||
++      ![parts.percentEncodedHost isEqualToString:@"app.cedserj.com.br"] ||
++      parts.port || parts.user || parts.password) {
++    return nil;
++  }
++  NSString *path = parts.percentEncodedPath.lowercaseString;
++  return [path hasSuffix:@"/"] ? [path substringToIndex:path.length - 1] : path;
++}
++
++static BOOL AllowsPortalNavigation(NSURLRequest *request) {
++  NSString *path = PortalPath(request.URL);
++  if ([path isEqualToString:@"/identity/account/login"]) {
++    return [request.HTTPMethod isEqualToString:@"GET"] || [request.HTTPMethod isEqualToString:@"POST"];
++  }
++  return path != nil && [request.HTTPMethod isEqualToString:@"GET"] &&
++    (path.length == 0 || [@[@"/marcacoes", @"/home", @"/home/index"] containsObject:path]);
++}
++
+ static NSURLCredential* clientAuthenticationCredential;
+ static NSDictionary* customCertificatesForHost;
+ 
+@@ -136,6 +170,8 @@
+   RCTUIColor * _savedBackgroundColor;
+ #endif // !TARGET_OS_OSX
+   BOOL _savedHideKeyboardAccessoryView;
++  BOOL _installingPortalRules;
++  WKContentRuleList *_portalRules;
+   BOOL _savedKeyboardDisplayRequiresUserAction;
+ 
+   // Workaround for StatusBar appearance bug for iOS 12
+@@ -403,22 +439,10 @@
+   return nil;
+ }
+ 
+-/**
+- * Enables file input on macos, see https://developer.apple.com/documentation/webkit/wkuidelegate/1641952-webview
+- */
+-#if TARGET_OS_OSX
+ - (void)webView:(WKWebView *)webView runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *URLs))completionHandler
+ {
+-  NSOpenPanel *openPanel = [NSOpenPanel openPanel];
+-  openPanel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+-  [openPanel beginSheetModalForWindow:webView.window completionHandler:^(NSInteger result) {
+-    if (result == NSModalResponseOK)
+-      completionHandler(openPanel.URLs);
+-    else
+-      completionHandler(nil);
+-  }];
+-}
+-#endif //Target_OS_OSX
++  completionHandler(nil);
++}
+ 
+ - (WKWebViewConfiguration *)setUpWkWebViewConfig
+ {
+@@ -515,7 +539,27 @@
+ - (void)didMoveToWindow
+ {
+   if (self.window != nil && _webView == nil) {
++    if (!_portalRules) {
++      if (_installingPortalRules) return;
++      _installingPortalRules = YES;
++      __weak RNCWebViewImpl *weakSelf = self;
++      [[WKContentRuleListStore defaultStore]
++        compileContentRuleListForIdentifier:PortalRuleListIdentifier
++        encodedContentRuleList:PortalRuleListJSON
++        completionHandler:^(WKContentRuleList *ruleList, NSError *error) {
++          dispatch_async(dispatch_get_main_queue(), ^{
++            RNCWebViewImpl *view = weakSelf;
++            if (!view) return;
++            view->_installingPortalRules = NO;
++            view->_portalRules = ruleList;
++            if (ruleList) [view didMoveToWindow];
++            else [view reportPortalFailure];
++          });
++        }];
++      return;
++    }
+     WKWebViewConfiguration *wkWebViewConfig = [self setUpWkWebViewConfig];
++    [wkWebViewConfig.userContentController addContentRuleList:_portalRules];
+     _webView = [[RNCWKWebView alloc] initWithFrame:self.bounds configuration: wkWebViewConfig];
+     [self setBackgroundColor: _savedBackgroundColor];
+ #if !TARGET_OS_OSX
+@@ -796,7 +840,10 @@
+       _onLoadingFinish(event);
+     }
+   } else if ([message.name isEqualToString:MessageHandlerName]) {
+-    if (_onMessage) {
++    NSURL *sender = message.frameInfo.request.URL;
++    if (_onMessage && message.frameInfo.isMainFrame &&
++        [PortalPath(sender) isEqualToString:@"/marcacoes"] && [sender isEqual:_webView.URL] &&
++        [message.body isKindOfClass:[NSString class]]) {
+       NSMutableDictionary<NSString *, id> *event = [self baseEvent];
+       [event addEntriesFromDictionary: @{@"data": message.body}];
+       [event addEntriesFromDictionary: @{@"url": message.frameInfo.request.URL.absoluteString}];
+@@ -1147,7 +1194,7 @@
+ {
+   NSDictionary *event = @{
+     @"url": _webView.URL.absoluteString ?: @"",
+-    @"title": _webView.title ?: @"",
++    @"title": @"",
+     @"loading" : @(_webView.loading),
+     @"canGoBack": @(_webView.canGoBack),
+     @"canGoForward" : @(_webView.canGoForward)
+@@ -1359,7 +1406,7 @@
+ 
+     WKNavigationType navigationType = navigationAction.navigationType;
+     NSURLRequest *request = navigationAction.request;
+-    BOOL isTopFrame = [request.URL isEqual:request.mainDocumentURL];
++    BOOL isTopFrame = navigationAction.targetFrame.isMainFrame;
+     BOOL hasTargetFrame = navigationAction.targetFrame != nil;
+ 
+     if (_onOpenWindow && !hasTargetFrame) {
+@@ -1373,6 +1420,12 @@
+       [event addEntriesFromDictionary: @{@"targetUrl": request.URL.absoluteString}];
+       decisionHandler(WKNavigationActionPolicyCancel);
+       _onOpenWindow(event);
++      return;
++    }
++
++    if (!isTopFrame || !AllowsPortalNavigation(request)) {
++      decisionHandler(WKNavigationActionPolicyCancel);
++      if (isTopFrame) [self reportPortalFailure];
+       return;
+     }
+ 
+@@ -1434,6 +1487,16 @@
+     decisionHandler(WKNavigationActionPolicyAllow);
+ }
+ 
++- (void)reportPortalFailure
++{
++  if (!_onLoadingError) return;
++  NSMutableDictionary<NSString *, id> *event = [self baseEvent];
++  event[@"domain"] = @"PowerCatracaPortal";
++  event[@"code"] = @(NSURLErrorCancelled);
++  event[@"description"] = @"Navigation blocked by the portal policy.";
++  _onLoadingError(event);
++}
++
+ /**
+  * Called when the web view's content process is terminated.
+  * @see https://developer.apple.com/documentation/webkit/wknavigationdelegate/1455639-webviewwebcontentprocessdidtermi?language=objc
+@@ -1455,6 +1518,11 @@
+   decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse
+                     decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler
+ {
++  if (!navigationResponse.forMainFrame || PortalPath(navigationResponse.response.URL) == nil) {
++    decisionHandler(WKNavigationResponsePolicyCancel);
++    if (navigationResponse.forMainFrame) [self reportPortalFailure];
++    return;
++  }
+   WKNavigationResponsePolicy policy = WKNavigationResponsePolicyAllow;
+   if ([navigationResponse.response isKindOfClass:[NSHTTPURLResponse class]]) {
+     NSHTTPURLResponse *response = (NSHTTPURLResponse *)navigationResponse.response;
+@@ -1474,10 +1542,10 @@
+     if (@available(iOS 13, macOS 10.15, *)) {
+       disposition = [response valueForHTTPHeaderField:@"Content-Disposition"];
+     }
+-    BOOL isAttachment = disposition != nil && [disposition hasPrefix:@"attachment"];
++    BOOL isAttachment = [disposition.lowercaseString hasPrefix:@"attachment"];
+     if (isAttachment || !navigationResponse.canShowMIMEType) {
++      policy = WKNavigationResponsePolicyCancel;
+       if (_onFileDownload) {
+-        policy = WKNavigationResponsePolicyCancel;
+ 
+         NSMutableDictionary<NSString *, id> *downloadEvent = [self baseEvent];
+         [downloadEvent addEntriesFromDictionary: @{
+@@ -1838,6 +1906,10 @@
+ }
+ 
+ - (void)syncCookiesToWebView:(void (^)(void))completion {
++  if (!_sharedCookiesEnabled) {
++    if (completion) completion();
++    return;
++  }
+   NSArray<NSHTTPCookie *> *cookies = [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookies];
+   [self writeCookiesToWebView:cookies completion:completion];
+ }

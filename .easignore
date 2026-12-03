@@ -25,6 +25,7 @@ yarn-error.*
 example
 /ios
 /android
+**/android/build/
 *.apk
 /.agents/
 /.aws/

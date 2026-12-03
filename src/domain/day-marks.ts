@@ -27,7 +27,7 @@ export function receiveOfficialMarks(
   official: readonly number[],
   replaceManual: boolean,
 ): DayMarks {
-  if (replaceManual || !current.marks.length || current.source === 'portal') {
+  if (current.source === 'portal' || (replaceManual && official.length > 0)) {
     return { marks: official, official, source: 'portal' };
   }
   return { ...current, official };

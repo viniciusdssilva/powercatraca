@@ -15,21 +15,6 @@ import {
 import { catraca, type Motor, type Schedule } from '../../src/domain/motor';
 import { maskScheduleField, scheduleDraft, validateSchedule } from '../../src/domain/schedule';
 
-test('preserva literalmente o motor do bookmarklet atual', () => {
-  const legacy = readFileSync('legacy/src/powercatraca.js', 'utf8');
-  const mobile = readFileSync('src/domain/motor.js', 'utf8');
-  expect(/function catraca\(.*\r?\n/.exec(mobile)?.[0].trim()).toBe(
-    /function catraca\(.*\r?\n/.exec(legacy)?.[0].trim(),
-  );
-  const bookmarklet = readFileSync('legacy/dist/powercatraca.txt', 'utf8');
-  const payload = /atob\('([^']+)'\)/.exec(bookmarklet)?.[1];
-  if (!payload) throw new Error('Não encontrei o código do bookmarklet distribuído.');
-  const distributed = Buffer.from(payload, 'base64').toString('utf8');
-  expect(/function catraca\(.*\r?\n/.exec(distributed)?.[0].trim()).toBe(
-    /function catraca\(.*\r?\n/.exec(legacy)?.[0].trim(),
-  );
-});
-
 interface HistoricalMotor {
   getCredito: Motor['credito'];
   getSaidaParaDuracao: Motor['saidaPara'];

@@ -17,8 +17,8 @@ export function balance(value: number | null): string {
   return value === null ? 'Ausência' : `${value < 0 ? '−' : value > 0 ? '+' : ''}${clock(value)}`;
 }
 export function parseMarks(text: string): number[] {
-  if (!text.trim()) return [];
   if (text.length > 4096) throw new Error('Texto de marcações muito longo.');
+  if (!text.trim()) return [];
   let service = false;
   let last = -1;
   const result: number[] = [];
@@ -58,21 +58,6 @@ export function canToggleServiceExit(marks: readonly number[], index: number): b
 export function toggleServiceExit(marks: readonly number[], index: number): readonly number[] {
   if (!canToggleServiceExit(marks, index)) return marks;
   return marks.map((mark, i) => (i === index ? -mark : mark));
-}
-
-export function restoreServiceExits(
-  incoming: readonly number[],
-  previous: readonly number[],
-): number[] {
-  const restored = [...incoming];
-  for (const [index, mark] of previous.entries()) {
-    if (mark >= 0) continue;
-    const next = restored.findIndex(
-      (time, i) => i % 2 === 1 && time === -mark && restored[i + 1] === previous[index + 1],
-    );
-    if (next >= 0) restored[next] = mark;
-  }
-  return restored;
 }
 
 export function duplicateMarkWarnings(marks: readonly number[]): string[] {

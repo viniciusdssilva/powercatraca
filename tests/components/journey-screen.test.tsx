@@ -11,21 +11,33 @@ import {
   saveDayMarks,
   saveScheduleSettings,
 } from '@/storage/journey-storage';
-import { removeLocal } from '@/storage/local-storage';
-
-jest.mock('@/storage/local-storage', () => {
-  const storage = new Map<string, string>();
-  return {
-    readLocal: (key: string) => storage.get(key) ?? null,
-    writeLocal: (key: string, value: string) => storage.set(key, value),
-    removeLocal: (key: string) => storage.delete(key),
-  };
-});
+const mockStorage = new Map<string, string>();
+jest.mock('@/storage/local-storage', () => ({
+  readLocal: (key: string) => mockStorage.get(key) ?? null,
+  writeLocal: (key: string, value: string) => mockStorage.set(key, value),
+  removeLocal: (key: string) => mockStorage.delete(key),
+}));
 
 beforeEach(() => {
-  removeLocal('daily-marks');
-  removeLocal('schedule');
-  removeLocal('preferred-exit');
+  mockStorage.clear();
+});
+
+test('restaura o preset correspondente a uma antiga tabela personalizada equivalente', () => {
+  mockStorage.set(
+    'schedule',
+    JSON.stringify({
+      active: 'custom',
+      custom: {
+        flexStart: '11:00',
+        flexEnd: '22:00',
+        lunchStart: '13:00',
+        lunchEnd: '18:00',
+        journey: '07:00',
+        credit: '02:00',
+      },
+    }),
+  );
+  expect(loadScheduleSettings()).toMatchObject({ active: { id: '0127' }, custom: null });
 });
 
 jest.mock('@expo/ui', () => {
@@ -450,6 +462,37 @@ test('mostra o aviso de leitura incompleta até o usuário aplicar marcações m
   expect(screen.getByRole('togglebutton', { name: 'Saída às 13:20' })).toBeOnTheScreen();
 });
 
+test('a releitura vazia avisa em vermelho e preserva as marcações manuais', async () => {
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    await render(<JourneyScreen />);
+    await fireEvent.press(await screen.findByText('Simular resposta'));
+    const field = screen.getByLabelText('Marcações de hoje');
+    await fireEvent.changeText(field, '10:05 12:00 13:00');
+    await fireEvent.press(screen.getByRole('button', { name: 'Aplicar' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reler' }));
+    await fireEvent.press(screen.getByText('Simular dia vazio'));
+
+    expect(screen.getByDisplayValue('10:05 12:00 13:00')).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        'Nenhuma marcação encontrada no site do condomínio. Clique no botão abaixo para verificar.',
+      ),
+    ).toHaveStyle({ color: '#9B2929' });
+    expect(screen.queryByText(/Os valores manuais serão substituídos/)).toBeNull();
+    const access = screen.getByRole('button', { name: 'Acessar CEDSERJ' });
+    await fireEvent.press(access);
+    expect(openURL).toHaveBeenCalledWith(expect.stringContaining('/Marcacoes?datadodia='));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Reler' }));
+    await fireEvent.press(screen.getByText('Simular resposta'));
+    expect(screen.getByDisplayValue('09:00 12:00 13:00')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Acessar CEDSERJ' })).toBeNull();
+  } finally {
+    openURL.mockRestore();
+  }
+});
+
 test('valida apenas ao salvar e restaura a tabela no dia seguinte sem as batidas anteriores', async () => {
   jest.useFakeTimers({ now: new Date(2026, 11, 1, 18) });
   try {
@@ -589,9 +632,7 @@ test('exibe os detalhes de privacidade somente quando a seção está expandida'
   ).toBeOnTheScreen();
   expect(screen.queryByText(/A tela do portal pode passar pelas páginas de login/)).toBeNull();
   expect(
-    screen.getByText(
-      /Todos os dados armazenados são excluídos se você desinstalar o app da PowerCatraca\./,
-    ),
+    screen.getByText(/o sistema apaga os dados guardados no armazenamento privado do app\./),
   ).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: title, expanded: true }));
   expect(screen.queryByText(portal)).toBeNull();

@@ -15,7 +15,8 @@ const scheduleKey = 'schedule';
 
 function readRecord(key: string): Record<string, unknown> | null {
   const raw = readLocal(key);
-  if (raw === null) return null;
+  // Two texts of at most 4096 characters plus JSON fields fit within this limit.
+  if (raw === null || raw.length > 10_000) return null;
   try {
     const value: unknown = JSON.parse(raw);
     if (value && typeof value === 'object' && !Array.isArray(value)) return { ...value };
@@ -85,12 +86,12 @@ export function loadScheduleSettings(): ScheduleSettings {
   const value = readRecord(scheduleKey);
   if (!value) return defaultScheduleSettings;
   const candidate = isScheduleDraft(value.custom) ? validateSchedule(value.custom) : null;
-  const custom =
-    candidate && 'config' in candidate && candidate.config.id === 'custom'
-      ? candidate.config
-      : null;
+  const storedSchedule = candidate && 'config' in candidate ? candidate.config : null;
+  const custom = storedSchedule?.id === 'custom' ? storedSchedule : null;
   const active =
-    value.active === 'custom' ? custom : schedules.find((preset) => preset.id === value.active);
+    value.active === 'custom'
+      ? storedSchedule
+      : schedules.find((preset) => preset.id === value.active);
   return { active: active ?? defaultScheduleSettings.active, custom };
 }
 

@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { JourneyButton } from '@/components/journey-button';
 import { PreferredExitPicker } from '@/components/preferred-exit-picker';
+import { PrivacyNotice } from '@/components/privacy-notice';
 import { ScheduleEditor } from '@/components/schedule-editor';
 import { JourneyColors, JourneyType, PowerCatracaColors, Spacing } from '@/constants/theme';
 import {
@@ -75,7 +76,6 @@ export default function JourneyScreen() {
     process.env.EXPO_OS === 'web' ? null : readPreferences(),
   );
   const { settings, preferredExit, scheduleReadError, preferredExitReadError } = preferences ?? {};
-  const [privacyExpanded, setPrivacyExpanded] = useState(false);
   const [editingMarks, setEditingMarks] = useState(false);
   const [pickingExit, setPickingExit] = useState(false);
   const [emojiBoxSize, setEmojiBoxSize] = useState(28);
@@ -86,11 +86,12 @@ export default function JourneyScreen() {
   const marksInput = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
   const viewportHeight = useRef(0);
-  const privacyScroll = useRef(false);
   const [now, setNow] = useState<Date | null>(() =>
     process.env.EXPO_OS === 'web' ? null : new Date(),
   );
-  const [portalConcealed, setPortalConcealed] = useState(false);
+  const [portalConcealed, setPortalConcealed] = useState(
+    () => AppState.currentState !== null && AppState.currentState !== 'active',
+  );
   const refreshTime = useCallback(() => {
     setNow(new Date());
   }, []);
@@ -213,10 +214,12 @@ export default function JourneyScreen() {
   }
 
   const resizeWebInput = useCallback(() => {
-    const input = marksInput.current;
-    if (input instanceof HTMLTextAreaElement) {
-      input.style.height = 'auto';
-      input.style.height = `${String(input.scrollHeight + 2)}px`;
+    if (process.env.EXPO_OS === 'web') {
+      const input = marksInput.current;
+      if (input instanceof HTMLTextAreaElement) {
+        input.style.height = 'auto';
+        input.style.height = `${String(input.scrollHeight + 2)}px`;
+      }
     }
   }, []);
   useLayoutEffect(() => {
@@ -229,22 +232,27 @@ export default function JourneyScreen() {
   );
   const pastFlexibleEnd = config && minute > config.flexivel[1];
   const ongoingJourneyLabel = pastFlexibleEnd ? 'Está fazendo hora extra?' : 'Jornada em andamento';
-  const status = journeyStatus({
-    summary,
-    config,
-    marks,
-    now: minute,
-    invalidMarks: invalidDraft || Boolean(incompleteTimes),
-  });
+  const status = useMemo(
+    () =>
+      journeyStatus({
+        summary,
+        config,
+        marks,
+        now: minute,
+        invalidMarks: invalidDraft || Boolean(incompleteTimes),
+      }),
+    [summary, config, marks, minute, invalidDraft, incompleteTimes],
+  );
   const headerEmoji = showGhost
     ? { emoji: '👻', label: 'Fantasma' }
     : easterEgg
       ? { emoji: '🤖', label: 'Robô' }
       : status;
   const warnings = useMemo(() => duplicateMarkWarnings(marks), [marks]);
-  const preferredProjection = config
-    ? projectPreferredExit(marks, config, preferredExit ?? null)
-    : null;
+  const preferredProjection = useMemo(
+    () => (config ? projectPreferredExit(marks, config, preferredExit ?? null) : null),
+    [marks, config, preferredExit],
+  );
   const preferredTime = preferredProjection?.time ?? null;
   const preferredBalance = preferredProjection?.balance ?? null;
 
@@ -504,6 +512,18 @@ export default function JourneyScreen() {
               <JourneyButton label="Acessar CEDSERJ" onPress={openPortalExternally} />
             </View>
           ) : null}
+          {reloadState === 'empty' ? (
+            <View style={styles.incompleteNotice}>
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={{ color: errorColor }}>
+                Nenhuma marcação encontrada no site do condomínio. Clique no botão abaixo para
+                verificar.
+              </Text>
+              <JourneyButton label="Acessar CEDSERJ" onPress={openPortalExternally} />
+            </View>
+          ) : null}
           {conflict ? (
             <Text accessibilityLiveRegion="polite" style={{ color: errorColor }}>
               As marcações de hoje foram editadas manualmente e estão diferentes das
@@ -641,76 +661,14 @@ export default function JourneyScreen() {
             Não foi possível abrir a tabela de horário salva.
           </Text>
         ) : null}
-        <View
-          onLayout={({ nativeEvent }) => {
-            if (!privacyExpanded || !privacyScroll.current) return;
-            const { y, height } = nativeEvent.layout;
-            requestAnimationFrame(() => {
-              if (!privacyScroll.current) return;
-              privacyScroll.current = false;
-              const margin = Math.max(0, (viewportHeight.current - height) / 2);
-              scrollView.current?.scrollTo({ y: Math.max(0, y - margin), animated: true });
-            });
+        <PrivacyNotice
+          colors={colors}
+          onOpenPortal={openPortalExternally}
+          onExpandedLayout={(y, height) => {
+            const margin = Math.max(0, (viewportHeight.current - height) / 2);
+            scrollView.current?.scrollTo({ y: Math.max(0, y - margin), animated: true });
           }}
-          style={{ gap: 12 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: privacyExpanded }}
-            onPress={() => {
-              privacyScroll.current = !privacyExpanded;
-              setPrivacyExpanded(!privacyExpanded);
-            }}>
-            <Text style={[JourneyType.title, { color: ink }]}>
-              Privacidade e Segurança{'\n'}Toque aqui para saber mais
-            </Text>
-          </Pressable>
-          {privacyExpanded ? (
-            <View style={{ gap: 8 }}>
-              <Text style={{ color: muted }}>
-                A PowerCatraca não tem acesso ao seu usuário e senha. O login é feito diretamente no
-                site oficial do CEDSERJ e é utilizado apenas para obter as marcações de ponto. Para
-                ler os dados da área logada, o app usa apenas o endereço{' '}
-                <Text
-                  accessibilityRole="link"
-                  onPress={openPortalExternally}
-                  style={{ color: ink }}>
-                  https://app.cedserj.com.br/Marcacoes
-                </Text>
-                . Ou seja, nenhum outro dado do seu usuário que possa estar presente na área logada
-                do site do CEDSERJ é acessado.
-              </Text>
-              <Text style={{ color: muted }}>
-                Ao logar no portal do condomínio, você utiliza a infraestrutura oficial do CEDSERJ,
-                como se estivesse acessando diretamente pelo site ou aplicativo oficial deles. A
-                PowerCatraca lê a tabela de marcações sem modificar os dados ou o código do site.
-              </Text>
-              <Text style={{ color: muted }}>
-                Os cookies utilizados são os definidos pelo próprio site do condomínio e são
-                utilizados apenas para manter sua sessão logada por mais tempo. O navegador ou a
-                tela do portal envia esses cookies diretamente ao CEDSERJ, sem que a PowerCatraca os
-                acesse.
-              </Text>
-              <Text style={{ color: muted }}>
-                Nenhum dado sobre sua jornada sai daqui. A PowerCatraca apenas obtém as marcações de
-                ponto do dia, realiza os cálculos localmente e exibe as informações no app. Nada é
-                transmitido para outros locais.
-              </Text>
-              <Text style={{ color: muted }}>
-                A PowerCatraca preza pelo correto uso da infraestrutura do CEDSERJ. Não são feitos
-                acessos contínuos ao site. Ele é requisitado apenas quando você precisa logar ou ler
-                as marcações do dia. O app consulta as marcações ao abrir, ao concluir a
-                autenticação ou ao tocar em &apos;Reler&apos;.
-              </Text>
-              <Text style={{ color: muted }}>
-                As marcações ficam salvas neste dispositivo para uso no próprio dia. A tabela de
-                horário fica salva para as próximas jornadas.
-                {process.env.EXPO_OS !== 'web'
-                  ? ' Todos os dados armazenados são excluídos se você desinstalar o app da PowerCatraca.'
-                  : ''}
-              </Text>
-            </View>
-          ) : null}
-        </View>
+        />
       </ScrollView>
       {pickingExit && config ? (
         <PreferredExitPicker

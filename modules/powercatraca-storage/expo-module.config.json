@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["PowerCatracaStorageModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.powercatracastorage.PowerCatracaStorageModule"]
+  }
+}

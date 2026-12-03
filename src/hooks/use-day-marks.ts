@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, Linking } from 'react-native';
+import { Keyboard, Linking, Platform } from 'react-native';
 
 import {
   applyManualMarks,
@@ -25,15 +25,30 @@ interface Reading {
   day: string;
   intent: ReadingIntent;
   controller: AbortController;
+  timeout?: ReturnType<typeof setTimeout>;
 }
 
-type ReadingState = 'idle' | 'loading' | 'login' | 'success' | 'failed' | 'unavailable' | 'review';
+type ReadingState =
+  | 'idle'
+  | 'loading'
+  | 'login'
+  | 'success'
+  | 'empty'
+  | 'failed'
+  | 'unavailable'
+  | 'review';
 
 const marksReadError = 'Não foi possível abrir as marcações salvas neste dispositivo.';
 
+function stopRequest(request: Reading | null) {
+  if (!request) return;
+  clearTimeout(request.timeout);
+  request.controller.abort();
+}
+
 export function useDayMarks(refreshTime: () => void) {
   const [initial] = useState(() => {
-    if (process.env.EXPO_OS === 'web') return { day: '', record: emptyMarks, error: '' };
+    if (Platform.OS === 'web') return { day: '', record: emptyMarks, error: '' };
     const day = localDay(new Date());
     try {
       const record = loadDayMarks(day, { removeInvalid: false });
@@ -55,6 +70,7 @@ export function useDayMarks(refreshTime: () => void) {
   const pending = useRef<Reading | null>(null);
   const serial = useRef(0);
   const current = useRef(initial.record);
+  const unsaved = useRef(false);
   const retryOnReturn = useRef<ReadingIntent | null>(null);
   const session = useRef<'unknown' | 'login-required' | 'verified'>('unknown');
 
@@ -62,8 +78,10 @@ export function useDayMarks(refreshTime: () => void) {
     (day: string, next: DayMarks) => {
       try {
         saveDayMarks(day, next);
+        unsaved.current = false;
         setStorageError('');
       } catch {
+        unsaved.current = true;
         setStorageError('Não foi possível salvar as marcações neste dispositivo.');
       }
       current.current = next;
@@ -78,7 +96,7 @@ export function useDayMarks(refreshTime: () => void) {
     (day: string) => {
       if (day === activeDay.current) return;
       activeDay.current = day;
-      pending.current?.controller.abort();
+      stopRequest(pending.current);
       pending.current = null;
       retryOnReturn.current = null;
       setReading(null);
@@ -94,6 +112,7 @@ export function useDayMarks(refreshTime: () => void) {
         setStorageError(marksReadError);
       }
       current.current = saved;
+      unsaved.current = false;
       setRecord(saved);
       setDraft(formatMarks(saved.marks));
       refreshTime();
@@ -104,22 +123,29 @@ export function useDayMarks(refreshTime: () => void) {
   const finishReading = useCallback((request: Reading, state: ReadingState) => {
     if (pending.current !== request) return false;
     pending.current = null;
-    request.controller.abort();
+    stopRequest(request);
     setReading(null);
     setReadingState(state);
     return true;
   }, []);
 
+  const requestForToday = useCallback(
+    (id: number) => {
+      const request = pending.current;
+      if (request?.id !== id) return null;
+      const today = localDay(new Date());
+      if (request.day === today) return request;
+      syncDay(today);
+      return null;
+    },
+    [syncDay],
+  );
+
   const fail = useCallback(
     (id: number, issue?: unknown) => {
-      const request = pending.current;
-      if (request?.id !== id) return;
+      const request = requestForToday(id);
+      if (!request) return;
       if (issue instanceof PortalSequenceError) {
-        const today = localDay(new Date());
-        if (request.day !== today) {
-          syncDay(today);
-          return;
-        }
         session.current = 'verified';
         if (finishReading(request, 'review')) setIncompleteTimes(issue.times);
         return;
@@ -133,31 +159,26 @@ export function useDayMarks(refreshTime: () => void) {
         }
       }
     },
-    [finishReading, syncDay],
+    [finishReading, requestForToday],
   );
 
   const receive = useCallback(
     (request: Reading, incoming: number[]) => {
-      const today = localDay(new Date());
-      if (request.day !== today) {
-        syncDay(today);
-        return;
-      }
-      if (!finishReading(request, 'success')) return;
+      if (!finishReading(request, incoming.length === 0 ? 'empty' : 'success')) return;
       session.current = 'verified';
       // Read the latest writes from another tab before merging an automatic fetch.
       let saved = current.current;
-      if (process.env.EXPO_OS === 'web') {
+      if (Platform.OS === 'web' && !unsaved.current) {
         try {
-          const persisted = loadDayMarks(today);
+          const persisted = loadDayMarks(request.day, { removeInvalid: false });
           if (persisted !== emptyMarks) saved = persisted;
         } catch {
           // The in-memory copy is still available.
         }
       }
-      commit(today, receiveOfficialMarks(saved, incoming, request.intent === 'reload'));
+      commit(request.day, receiveOfficialMarks(saved, incoming, request.intent === 'reload'));
     },
-    [commit, finishReading, syncDay],
+    [commit, finishReading],
   );
 
   const beginReading = useCallback(
@@ -177,16 +198,16 @@ export function useDayMarks(refreshTime: () => void) {
         controller: new AbortController(),
       };
       pending.current = request;
-      if (process.env.EXPO_OS !== 'web') {
+      if (Platform.OS !== 'web') {
         setReading(request);
         return;
       }
-      const timeout = setTimeout(() => {
+      request.timeout = setTimeout(() => {
         fail(request.id);
       }, 30000);
       void reloadWebMarks(day, request.controller.signal)
         .then((incoming) => {
-          if (pending.current !== request) return;
+          if (!requestForToday(request.id)) return;
           if (incoming === 'login') {
             session.current = 'login-required';
             finishReading(request, 'login');
@@ -194,12 +215,9 @@ export function useDayMarks(refreshTime: () => void) {
         })
         .catch((issue: unknown) => {
           fail(request.id, issue);
-        })
-        .finally(() => {
-          clearTimeout(timeout);
         });
     },
-    [fail, finishReading, receive, syncDay],
+    [fail, finishReading, receive, requestForToday, syncDay],
   );
 
   useEffect(() => {
@@ -209,13 +227,13 @@ export function useDayMarks(refreshTime: () => void) {
     }, 0);
     return () => {
       clearTimeout(start);
-      pending.current?.controller.abort();
+      stopRequest(pending.current);
       pending.current = null;
     };
   }, [beginReading]);
 
   useEffect(() => {
-    if (process.env.EXPO_OS !== 'web') return;
+    if (Platform.OS !== 'web') return;
     function retry() {
       const previous = retryOnReturn.current;
       if (document.visibilityState === 'visible' && previous) beginReading(previous);
@@ -230,28 +248,28 @@ export function useDayMarks(refreshTime: () => void) {
 
   const receivePortal = useCallback(
     (id: number, day: string, incoming: number[]) => {
-      const request = pending.current;
-      if (request?.id === id && request.day === day) receive(request, incoming);
+      const request = requestForToday(id);
+      if (request?.day === day) receive(request, incoming);
     },
-    [receive],
+    [receive, requestForToday],
   );
   const showLogin = useCallback(
     (id: number) => {
-      const request = pending.current;
-      if (request?.id !== id) return;
+      const request = requestForToday(id);
+      if (!request) return;
       session.current = 'login-required';
       if (request.intent !== 'authenticate') finishReading(request, 'login');
     },
-    [finishReading],
+    [finishReading, requestForToday],
   );
   const cancelAuthentication = useCallback(
     (id: number) => {
-      const request = pending.current;
-      if (request?.id === id) {
+      const request = requestForToday(id);
+      if (request) {
         finishReading(request, session.current === 'login-required' ? 'login' : 'unavailable');
       }
     },
-    [finishReading],
+    [finishReading, requestForToday],
   );
 
   function apply() {
@@ -263,7 +281,8 @@ export function useDayMarks(refreshTime: () => void) {
     }
     setIncompleteTimes(null);
     setError('');
-    if (readingState === 'success' || readingState === 'review') setReadingState('idle');
+    if (readingState === 'success' || readingState === 'empty' || readingState === 'review')
+      setReadingState('idle');
     let edited: number[];
     try {
       edited = parseMarks(draft);
@@ -315,7 +334,7 @@ export function useDayMarks(refreshTime: () => void) {
 
   function authenticate() {
     Keyboard.dismiss();
-    if (process.env.EXPO_OS !== 'web') {
+    if (Platform.OS !== 'web') {
       beginReading('authenticate');
       return;
     }
@@ -332,7 +351,7 @@ export function useDayMarks(refreshTime: () => void) {
     manualColor: record.source === 'manual',
     conflict:
       record.source !== 'portal' &&
-      record.official !== null &&
+      Boolean(record.official?.length) &&
       !matchesOfficial(record.marks, record.official),
     draft,
     setDraft,

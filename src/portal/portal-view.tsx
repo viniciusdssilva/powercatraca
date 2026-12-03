@@ -1,6 +1,7 @@
 import { Button, Host } from '@expo/ui';
+import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
 import {
@@ -10,7 +11,6 @@ import {
   marksPath,
   portalLoginUrl,
   portalMarksUrl,
-  portalOrigin,
   portalPath,
   PortalRequestError,
   PortalSequenceError,
@@ -30,6 +30,7 @@ export function PortalView({
   onLogin,
   onCancel,
 }: PortalViewProps) {
+  const nativePrivacyAvailable = requireOptionalNativeModule('PowerCatracaStorage') !== null;
   const web = useRef<WebView<unknown>>(null);
   const finished = useRef(false);
   const attemptedRedirect = useRef(false);
@@ -47,6 +48,23 @@ export function PortalView({
     },
     [onFailure, requestId],
   );
+  const cancel = useCallback(() => {
+    if (finished.current) return;
+    finished.current = true;
+    web.current?.stopLoading();
+    onCancel(requestId);
+  }, [onCancel, requestId]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !visible || !nativePrivacyAvailable) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancel();
+      return true;
+    });
+    return () => {
+      back.remove();
+    };
+  }, [cancel, nativePrivacyAvailable, visible]);
 
   function requireLogin() {
     if (finished.current) return;
@@ -61,6 +79,10 @@ export function PortalView({
   }
 
   useEffect(() => {
+    if (!nativePrivacyAvailable) {
+      fail('Atualize o app instalado para acessar o CEDSERJ com os controles de privacidade.');
+      return;
+    }
     if (phase === 'login') return;
     const timer = setTimeout(() => {
       fail('O CEDSERJ demorou para responder. Tente novamente.');
@@ -68,8 +90,9 @@ export function PortalView({
     return () => {
       clearTimeout(timer);
     };
-  }, [phase, fail]);
+  }, [phase, fail, nativePrivacyAvailable]);
 
+  if (!nativePrivacyAvailable) return null;
   return (
     <View
       style={[
@@ -94,15 +117,7 @@ export function PortalView({
           }}>
           <Text style={{ color: ink, flexShrink: 1 }}>Portal do CEDSERJ</Text>
           <Host matchContents>
-            <Button
-              label="Fechar"
-              variant="text"
-              onPress={() => {
-                finished.current = true;
-                web.current?.stopLoading();
-                onCancel(requestId);
-              }}
-            />
+            <Button label="Fechar" variant="text" onPress={cancel} />
           </Host>
         </View>
       ) : null}
@@ -123,6 +138,7 @@ export function PortalView({
         }}
         originWhitelist={['*']}
         cacheMode="LOAD_NO_CACHE"
+        limitsNavigationsToAppBoundDomains
         sharedCookiesEnabled={false}
         thirdPartyCookiesEnabled={false}
         domStorageEnabled={false}
@@ -132,6 +148,7 @@ export function PortalView({
         allowUniversalAccessFromFileURLs={false}
         mixedContentMode="never"
         javaScriptCanOpenWindowsAutomatically={false}
+        mediaCapturePermissionGrantType="deny"
         webviewDebuggingEnabled={false}
         onShouldStartLoadWithRequest={(request) => {
           if (finished.current) return false;
@@ -203,13 +220,7 @@ export function PortalView({
         }}
         onMessage={({ nativeEvent }) => {
           const documentUrl = loadedDocument.current;
-          // Android's WebMessageListener provides the source origin. The legacy
-          // bridge reports the WebView URL and cannot prove the sender's origin.
-          const trustedSender =
-            Platform.OS === 'android'
-              ? nativeEvent.url === portalOrigin || nativeEvent.url === `${portalOrigin}/`
-              : portalPath(nativeEvent.url) === marksPath;
-          if (finished.current || !documentUrl || !trustedSender) return;
+          if (finished.current || !documentUrl || nativeEvent.url !== documentUrl) return;
           loadedDocument.current = null;
           if (nativeEvent.data === '{"kind":"login"}') {
             if (interactive) fail('O CEDSERJ solicitou autenticação novamente.');

@@ -48,8 +48,11 @@
     "typescript-eslint": "^8.74.0"
   },
   "scripts": {
+    "postinstall": "node scripts/apply-webview-privacy-patch.cjs",
     "verify:motor": "node scripts/verify-motor.cjs",
-    "eas-build-post-install": "npm run verify:motor",
+    "verify:build": "npm run verify:motor && node scripts/generate-portal-reader.cjs --check && node scripts/apply-webview-privacy-patch.cjs --check",
+    "check": "npm run verify:build && npm run lint && npm run typecheck && npm run format:check && npm run test:coverage",
+    "eas-build-post-install": "npm run verify:build",
     "prestart": "npm run verify:motor",
     "export:ios": "npm run verify:motor && expo export --platform ios",
     "start": "expo start",

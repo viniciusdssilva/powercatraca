@@ -23,10 +23,11 @@ function readMarksPage(root) {
   });
   if (loginForm) return { kind: 'login' };
 
-  const date = root.querySelector(
+  const dates = root.querySelectorAll(
     'form[action="/Marcacoes" i] input[type="date"][name="datadodia"]',
   );
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date.value)) return fail('filtro-de-data');
+  const [date] = dates;
+  if (dates.length !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(date.value)) return fail('filtro-de-data');
 
   const text = (node) => (node.textContent ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
   const empty = (node) =>
@@ -57,7 +58,8 @@ function readMarksPage(root) {
   )
     return fail('tabela-paginada');
   const bodies = tables[0].tBodies;
-  if (bodies.length !== 1 || bodies[0].rows.length > 128) return fail('corpo-da-tabela');
+  if (bodies.length !== 1 || !bodies[0].rows.length || bodies[0].rows.length > 128)
+    return fail('corpo-da-tabela');
   const body = bodies[0];
   if (
     body.rows.length === 1 &&
@@ -80,7 +82,7 @@ function readMarksPage(root) {
     marks.push([time.length === 5 ? `${time}:00` : time, direction]);
   }
   if (marks.some(([time], index) => index > 0 && time < marks[index - 1][0])) {
-    if (marks.some(([time], index) => index > 0 && time >= marks[index - 1][0]))
+    if (marks.some(([time], index) => index > 0 && time > marks[index - 1][0]))
       return fail('ordem-dos-horarios');
     marks.reverse();
   }

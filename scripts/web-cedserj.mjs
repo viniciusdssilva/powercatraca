@@ -10,18 +10,7 @@ import portal from '../src/portal/read-marks-page.cjs';
 const { portalOrigin, marksPath, loginPath, localMarksPath, localReaderFlag, readMarksPage } =
   portal;
 const appOrigin = 'http://localhost:8081';
-// The portal's footer comes after the server-rendered table and before its scripts.
-const waitForMarks = `(() => {
-  if (location.origin !== ${JSON.stringify(portalOrigin)} ||
-      location.pathname.replace(/\\/$/, '').toLowerCase() !== ${JSON.stringify(marksPath.toLowerCase())})
-    return { kind: 'unreadable', reason: 'pagina-alterada' };
-  if (document.readyState === 'loading' && !document.querySelector('footer.footer'))
-    return false;
-  const portalOrigin = ${JSON.stringify(portalOrigin)};
-  const loginPath = ${JSON.stringify(loginPath)};
-  return (${readMarksPage.toString()})(document);
-})()`;
-
+const maxHtmlBytes = 512 * 1024;
 function readingFailure(reason, status = 502) {
   console.warn(`[CEDSERJ] ${reason}`);
   return { status };
@@ -128,42 +117,52 @@ async function start() {
       },
       { origin: appOrigin, flag: localReaderFlag },
     );
-    let portalPage;
     let pending;
 
     async function read(day) {
-      if (!portalPage || portalPage.isClosed()) {
-        portalPage = await context.newPage();
-        await appPage.bringToFront();
-      }
       const target = new URL(marksPath, portalOrigin);
       target.searchParams.set('datadodia', day);
-      const navigation = await portalPage.goto(target.href, {
-        waitUntil: 'commit',
+      const response = await context.request.get(target.href, {
+        maxRedirects: 0,
         timeout: 18000,
+        headers: { 'cache-control': 'no-store' },
       });
-      if (!navigation) return readingFailure('navegacao-sem-resposta');
-      const pageUrl = new URL(navigation.url());
-      if (pageUrl.origin !== portalOrigin) return readingFailure('redirecionamento-externo');
-      const path = pageUrl.pathname.replace(/\/$/, '').toLowerCase();
-      if (
-        (path === loginPath.toLowerCase() && navigation.ok()) ||
-        (path === marksPath.toLowerCase() && navigation.status() === 401)
-      )
-        return { status: 401 };
-      if (!navigation.ok()) return readingFailure(`portal-http-${navigation.status()}`);
-      if (path !== marksPath.toLowerCase()) return readingFailure('redirecionamento-no-portal');
-
-      const handle = await portalPage.waitForFunction(waitForMarks, undefined, {
-        polling: 100,
-        timeout: 8000,
-      });
-      const payload = await handle.jsonValue();
-      await handle.dispose();
-      if (payload.kind === 'login') return { status: 401 };
-      if (payload.kind !== 'marks') return readingFailure(payload.reason);
-      if (payload.day !== day) return readingFailure('data-divergente');
-      return { status: 200, json: payload };
+      try {
+        const status = response.status();
+        if (status === 401) return { status: 401 };
+        if (status >= 300 && status < 400) {
+          const location = response.headers().location;
+          const destination = location ? new URL(location, target) : null;
+          if (
+            destination?.origin === portalOrigin &&
+            !destination.username &&
+            !destination.password &&
+            destination.pathname.replace(/\/$/, '').toLowerCase() === loginPath.toLowerCase()
+          )
+            return { status: 401 };
+          return readingFailure('redirecionamento-bloqueado');
+        }
+        if (!response.ok()) return readingFailure(`portal-http-${status}`);
+        if (
+          response.headers()['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'text/html'
+        )
+          return readingFailure('resposta-sem-html');
+        const html = await response.body();
+        if (html.byteLength > maxHtmlBytes) return readingFailure('resposta-muito-grande');
+        const payload = await appPage.evaluate(`(() => {
+          const portalOrigin = ${JSON.stringify(portalOrigin)};
+          const loginPath = ${JSON.stringify(loginPath)};
+          const template = document.createElement('template');
+          template.innerHTML = ${JSON.stringify(html.toString('utf8'))};
+          return (${readMarksPage.toString()})(template.content);
+        })()`);
+        if (payload.kind === 'login') return { status: 401 };
+        if (payload.kind !== 'marks') return readingFailure(payload.reason);
+        if (payload.day !== day) return readingFailure('data-divergente');
+        return { status: 200, json: payload };
+      } finally {
+        await response.dispose();
+      }
     }
 
     await appPage.route(

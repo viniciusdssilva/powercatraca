@@ -1,7 +1,8 @@
 const { dirname } = require('node:path');
 const { verifyMotor } = require('./scripts/verify-motor.cjs');
 verifyMotor();
-require('node:child_process').execFileSync(process.execPath, [
+const { execFileSync } = require('node:child_process');
+execFileSync(process.execPath, [
   require.resolve('./scripts/generate-portal-reader.cjs'),
   '--check',
 ]);
@@ -30,7 +31,20 @@ module.exports = {
   ],
   verbose: true,
   clearMocks: true,
+  watchman: false,
+  collectCoverageFrom: [
+    'src/domain/**/*.{js,ts}',
+    'src/hooks/use-day-marks.ts',
+    'src/portal/**/*.{cjs,ts,tsx}',
+    'src/storage/**/*.ts',
+    'src/components/{journey-*,preferred-exit-picker,privacy-notice,schedule-editor}.tsx',
+    '!src/**/*.d.ts',
+    '!src/portal/{portal-view.types.ts,read-marks-script.cjs}',
+  ],
   coverageDirectory: 'coverage',
   coveragePathIgnorePatterns: ['/tests/'],
   coverageReporters: ['text', 'html', 'lcov', 'json-summary'],
+  coverageThreshold: {
+    global: { branches: 84, functions: 89, lines: 90, statements: 87 },
+  },
 };
