@@ -82,6 +82,7 @@ export const JourneyColors = {
     muted: '#466056',
     line: '#DCE6E0',
     accent: '#086047',
+    sectionTitle: PowerCatracaColors.blue,
     positive: '#086047',
     error: '#9B2929',
   },
@@ -93,6 +94,7 @@ export const JourneyColors = {
     muted: '#B0C8BD',
     line: '#31443A',
     accent: '#8DDBB9',
+    sectionTitle: '#B2CAFF',
     positive: '#8DDBB9',
     error: '#FFB4AB',
   },
@@ -100,6 +102,7 @@ export const JourneyColors = {
 
 export const JourneyType = {
   title: { fontSize: 22, fontWeight: '600' },
+  sectionTitle: { fontSize: 22, fontWeight: '700' },
   label: { fontSize: 15, fontWeight: '500' },
   data: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'] },
   summary: { fontSize: 42, fontWeight: '700', fontVariant: ['tabular-nums'] },

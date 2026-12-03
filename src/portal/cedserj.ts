@@ -1,15 +1,15 @@
 import { parseMarks } from '../domain/journey';
-import { loginPath, marksPath, portalOrigin, readMarksPage } from './read-marks-page.cjs';
+import { loginPath, marksPath, portalOrigin } from './read-marks-page.cjs';
 
-export { loginPath, portalOrigin };
+export { loginPath, marksPath, portalOrigin };
+export { default as readMarksScript } from './read-marks-script.cjs';
 export const unreadMarks = 'Erro ao obter as marcações';
 
+export class PortalRequestError extends Error {}
+
 export class PortalSequenceError extends Error {
-  constructor(records: string) {
-    super(
-      'Confira as entradas e saídas do CEDSERJ. Ajuste os horários no campo de edição e clique em Aplicar.\n' +
-        records,
-    );
+  constructor(readonly times: readonly string[]) {
+    super('A sequência de marcações do CEDSERJ parece incompleta.');
   }
 }
 
@@ -23,13 +23,24 @@ export function portalMarksUrl(day: string): string {
   return `${portalOrigin}${marksPath}?datadodia=${encodeURIComponent(day)}`;
 }
 
+export function portalLoginUrl(day: string): string {
+  const returnPath = marksPath + '?datadodia=' + encodeURIComponent(day);
+  return portalOrigin + loginPath + '?ReturnUrl=' + encodeURIComponent(returnPath);
+}
+
 export function portalPath(url: string): string | null {
   // Accept only the canonical HTTPS origin and a literal path. URL implementations
   // differ between the native runtime and the browser.
   const match =
     /^https:\/\/app\.cedserj\.com\.br(\/[^?#\s\\]*)?(?:\?[^#\s\\]*)?(?:#[^\s\\]*)?$/.exec(url);
   if (match?.[0] !== url) return null;
-  return match[1] || '/';
+  const path = match[1] || '/';
+  const canonical = path.replace(/\/$/, '').toLowerCase();
+  return (
+    [marksPath, loginPath, '/Home', '/Home/Index'].find(
+      (allowed) => allowed.toLowerCase() === canonical,
+    ) ?? path
+  );
 }
 
 export function allowPortalNavigation(url: string): boolean {
@@ -42,16 +53,6 @@ export function allowPortalNavigation(url: string): boolean {
     path === '/Home/Index'
   );
 }
-
-// Fixed script, executed in the portal's main document. Only the date, time and
-// direction of permitted accesses cross the WebView bridge.
-export const readMarksScript = String.raw`
-(() => {
-  if (window.top !== window || location.origin !== '${portalOrigin}' || location.pathname !== '${marksPath}') return;
-  const result = (${readMarksPage.toString()})(document);
-  window.ReactNativeWebView.postMessage(JSON.stringify(result));
-})(); true;
-`;
 
 export function decodeMarksMessage(url: string, data: unknown, expectedDay: string): number[] {
   if (portalPath(url) !== marksPath || typeof data !== 'string' || data.length > 8192)
@@ -98,8 +99,6 @@ export function decodeMarksMessage(url: string, data: unknown, expectedDay: stri
   if (
     distinct.some(({ direction }, index) => direction !== (index % 2 === 0 ? 'Entrada' : 'Saída'))
   )
-    throw new PortalSequenceError(
-      records.map(({ time, direction }) => `${time} ${direction}`).join(' · '),
-    );
+    throw new PortalSequenceError(records.map(({ time }) => time.slice(0, 5)));
   return parseMarks(distinct.map(({ time }) => time).join(' '));
 }

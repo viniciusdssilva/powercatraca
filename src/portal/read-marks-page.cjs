@@ -7,6 +7,22 @@ const localReaderFlag = 'powerCatracaLocalCedserj';
 /** @param {Document | DocumentFragment} root */
 function readMarksPage(root) {
   const fail = (reason) => ({ kind: 'unreadable', reason });
+  const loginForm = Array.from(root.querySelectorAll('form[action]')).some((form) => {
+    if (!form.querySelector('input[type="password"]')) return false;
+    try {
+      const action = new URL(form.getAttribute('action'), portalOrigin);
+      return (
+        action.origin === portalOrigin &&
+        !action.username &&
+        !action.password &&
+        action.pathname.replace(/\/$/, '').toLowerCase() === loginPath.toLowerCase()
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (loginForm) return { kind: 'login' };
+
   const date = root.querySelector(
     'form[action="/Marcacoes" i] input[type="date"][name="datadodia"]',
   );

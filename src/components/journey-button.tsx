@@ -6,9 +6,15 @@ interface JourneyButtonProps {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  variant?: 'primary' | 'danger';
 }
 
-export function JourneyButton({ label, onPress, disabled }: JourneyButtonProps) {
+export function JourneyButton({
+  label,
+  onPress,
+  disabled,
+  variant = 'primary',
+}: JourneyButtonProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -17,6 +23,7 @@ export function JourneyButton({ label, onPress, disabled }: JourneyButtonProps) 
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        variant === 'danger' && styles.danger,
         pressed && styles.pressed,
         disabled && styles.disabled,
       ]}>
@@ -36,6 +43,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: PowerCatracaColors.green,
   },
+  danger: { backgroundColor: PowerCatracaColors.red },
   label: {
     color: PowerCatracaColors.lightGreen,
     fontSize: 19,

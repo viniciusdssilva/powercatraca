@@ -1,3 +1,6 @@
 # Archived bookmarklet and literal protected engine are compared byte-for-byte in tests.
 legacy/
 src/domain/motor.js
+
+# Generated from the shared portal parser.
+src/portal/read-marks-script.cjs

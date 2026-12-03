@@ -10,6 +10,7 @@ import {
 import {
   AppState,
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +21,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { JourneyButton } from '@/components/journey-button';
+import { PreferredExitPicker } from '@/components/preferred-exit-picker';
 import { ScheduleEditor } from '@/components/schedule-editor';
 import { JourneyColors, JourneyType, PowerCatracaColors, Spacing } from '@/constants/theme';
 import {
@@ -27,6 +29,8 @@ import {
   canToggleServiceExit,
   clock,
   duplicateMarkWarnings,
+  journeyStatus,
+  projectPreferredExit,
   summarize,
 } from '@/domain/journey';
 import type { Schedule } from '@/domain/motor';
@@ -37,24 +41,56 @@ import { PortalView } from '@/portal/portal-view';
 import {
   defaultScheduleSettings,
   loadScheduleSettings,
+  loadPreferredExit,
+  savePreferredExit,
   saveScheduleSettings,
-  type ScheduleSettings,
 } from '@/storage/journey-storage';
+
+const minuteMilliseconds = 60_000;
+
+function readPreferences() {
+  let settings = defaultScheduleSettings;
+  let preferredExit: number | null = null;
+  let scheduleReadError = false;
+  let preferredExitReadError = false;
+  try {
+    settings = loadScheduleSettings();
+  } catch {
+    scheduleReadError = true;
+  }
+  try {
+    preferredExit = loadPreferredExit();
+  } catch {
+    preferredExitReadError = true;
+  }
+  return { settings, preferredExit, scheduleReadError, preferredExitReadError };
+}
 
 export default function JourneyScreen() {
   const dark = useColorScheme() === 'dark';
   const colors = JourneyColors[dark ? 'dark' : 'light'];
   const { ink, muted, surface, accent, error: errorColor } = colors;
-  const { lightGreen, darkGreen, blue, red, gray } = PowerCatracaColors;
-  const [settings, setSettings] = useState<ScheduleSettings | null>(null);
-  const [scheduleReadError, setScheduleReadError] = useState(false);
+  const { lightGreen, blue, red } = PowerCatracaColors;
+  const [preferences, setPreferences] = useState(() =>
+    process.env.EXPO_OS === 'web' ? null : readPreferences(),
+  );
+  const { settings, preferredExit, scheduleReadError, preferredExitReadError } = preferences ?? {};
   const [privacyExpanded, setPrivacyExpanded] = useState(false);
-  const [inputHeight, setInputHeight] = useState<number>();
+  const [editingMarks, setEditingMarks] = useState(false);
+  const [pickingExit, setPickingExit] = useState(false);
+  const [emojiBoxSize, setEmojiBoxSize] = useState(28);
+  const [easterEgg, setEasterEgg] = useState(false);
+  const [showGhost, setShowGhost] = useState(false);
+  const headerTaps = useRef(0);
+  const emojiTaps = useRef(0);
   const marksInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
+  const viewportHeight = useRef(0);
+  const privacyScroll = useRef(false);
   const [now, setNow] = useState<Date | null>(() =>
     process.env.EXPO_OS === 'web' ? null : new Date(),
   );
-  const [concealed, setConcealed] = useState(false);
+  const [portalConcealed, setPortalConcealed] = useState(false);
   const refreshTime = useCallback(() => {
     setNow(new Date());
   }, []);
@@ -62,6 +98,8 @@ export default function JourneyScreen() {
     marks,
     draft,
     setDraft,
+    invalidDraft,
+    incompleteTimes,
     manualColor,
     conflict,
     ready,
@@ -78,8 +116,11 @@ export default function JourneyScreen() {
     receive,
     fail,
     showLogin,
+    cancelAuthentication,
+    authenticate,
   } = useDayMarks(refreshTime);
   const editingDisabled = !ready || reloadState === 'loading';
+  const showEmptyMarks = ready && reloadState !== 'loading' && marks.length === 0;
   const config = settings?.active;
   const markColor = manualColor ? { color: red } : null;
 
@@ -90,8 +131,9 @@ export default function JourneyScreen() {
     };
     try {
       saveScheduleSettings(nextSettings);
-      setSettings(nextSettings);
-      setScheduleReadError(false);
+      setPreferences(
+        (previous) => previous && { ...previous, settings: nextSettings, scheduleReadError: false },
+      );
       refreshTime();
       return true;
     } catch {
@@ -104,26 +146,72 @@ export default function JourneyScreen() {
     setNow(date);
   }, [syncDay]);
   useEffect(() => {
-    const initialUpdate = setTimeout(() => {
-      updateClock();
-      try {
-        setSettings(loadScheduleSettings());
-      } catch {
-        setSettings(defaultScheduleSettings);
-        setScheduleReadError(true);
-      }
-    }, 0);
-    const timer = setInterval(updateClock, 30000);
+    const initialUpdate =
+      process.env.EXPO_OS === 'web'
+        ? setTimeout(() => {
+            updateClock();
+            setPreferences(readPreferences());
+          }, 0)
+        : undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    function scheduleMinuteUpdate() {
+      const delay = minuteMilliseconds - (Date.now() % minuteMilliseconds);
+      timer = setTimeout(() => {
+        updateClock();
+        scheduleMinuteUpdate();
+      }, delay);
+    }
+    scheduleMinuteUpdate();
     const subscription = AppState.addEventListener('change', (state) => {
-      setConcealed(state !== 'active');
-      if (state === 'active') updateClock();
+      setPortalConcealed(state !== 'active');
+      if (state === 'active') {
+        updateClock();
+        clearTimeout(timer);
+        scheduleMinuteUpdate();
+      }
     });
     return () => {
       clearTimeout(initialUpdate);
-      clearInterval(timer);
+      clearTimeout(timer);
       subscription.remove();
     };
   }, [updateClock]);
+  useEffect(() => {
+    if (!easterEgg) return;
+    const timer = setTimeout(() => {
+      setEasterEgg(false);
+    }, 10_000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [easterEgg]);
+  useEffect(() => {
+    if (!showGhost) return;
+    const timer = setTimeout(() => {
+      setShowGhost(false);
+    }, 1_000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [showGhost]);
+
+  function pressHeader() {
+    updateClock();
+    headerTaps.current += 1;
+    if (headerTaps.current === 5) {
+      headerTaps.current = 0;
+      setEasterEgg(true);
+    }
+  }
+
+  function pressEmojiCard() {
+    emojiTaps.current += 1;
+    if (emojiTaps.current === 11) {
+      emojiTaps.current = 0;
+      setShowGhost(true);
+    }
+  }
+
   const resizeWebInput = useCallback(() => {
     const input = marksInput.current;
     if (input instanceof HTMLTextAreaElement) {
@@ -139,109 +227,220 @@ export default function JourneyScreen() {
     () => (config ? summarize(marks, config, minute) : null),
     [marks, config, minute],
   );
-  const visibleSummary = concealed ? null : summary;
+  const pastFlexibleEnd = config && minute > config.flexivel[1];
+  const ongoingJourneyLabel = pastFlexibleEnd ? 'Está fazendo hora extra?' : 'Jornada em andamento';
+  const status = journeyStatus({
+    summary,
+    config,
+    marks,
+    now: minute,
+    invalidMarks: invalidDraft || Boolean(incompleteTimes),
+  });
+  const headerEmoji = showGhost
+    ? { emoji: '👻', label: 'Fantasma' }
+    : easterEgg
+      ? { emoji: '🤖', label: 'Robô' }
+      : status;
   const warnings = useMemo(() => duplicateMarkWarnings(marks), [marks]);
+  const preferredProjection = config
+    ? projectPreferredExit(marks, config, preferredExit ?? null)
+    : null;
+  const preferredTime = preferredProjection?.time ?? null;
+  const preferredBalance = preferredProjection?.balance ?? null;
+
+  function changePreferredExit(time: number | null) {
+    try {
+      savePreferredExit(time);
+      setPreferences(
+        (previous) =>
+          previous && { ...previous, preferredExit: time, preferredExitReadError: false },
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const preferredCard = (
+    <Pressable
+      key="preferred-exit"
+      testID="preferred-exit-card"
+      accessibilityRole="button"
+      accessibilityLabel="Jornada preferida"
+      accessibilityValue={{
+        text:
+          preferredTime === null
+            ? 'Toque para definir'
+            : `${clock(preferredTime)}, ${balance(preferredBalance)}`,
+      }}
+      style={styles.projectionCard}
+      onPress={() => {
+        setPickingExit(true);
+      }}>
+      <Text style={styles.projectionLabel}>Jornada preferida</Text>
+      <Text style={[styles.projectionTime, preferredTime === null && styles.unsetPreferredTime]}>
+        {clock(preferredTime)}
+      </Text>
+      <Text
+        style={[
+          styles.projectionBalance,
+          {
+            color:
+              preferredTime === null || (preferredBalance !== null && preferredBalance >= 0)
+                ? blue
+                : red,
+          },
+        ]}>
+        {preferredTime === null ? 'Toque para definir' : balance(preferredBalance)}
+      </Text>
+    </Pressable>
+  );
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }}>
       <ScrollView
-        accessibilityElementsHidden={portalLogin}
-        importantForAccessibility={portalLogin ? 'no-hide-descendants' : 'auto'}
+        ref={scrollView}
+        onLayout={({ nativeEvent }) => {
+          viewportHeight.current = nativeEvent.layout.height;
+        }}
+        accessibilityElementsHidden={portalLogin || pickingExit}
+        importantForAccessibility={portalLogin || pickingExit ? 'no-hide-descendants' : 'auto'}
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         style={{ backgroundColor: colors.canvas }}
         contentContainerStyle={styles.scrollContent}>
-        <Pressable
-          testID="journey-header"
-          accessibilityRole="button"
-          accessibilityHint="Atualiza o saldo da jornada"
-          disabled={concealed}
-          onPress={updateClock}
-          style={[styles.header, { backgroundColor: darkGreen }]}>
-          <Text accessibilityRole="header" style={[styles.headerTitle, { color: lightGreen }]}>
-            PowerCatraca
+        <View style={styles.headerRow}>
+          <Pressable
+            testID="journey-header"
+            accessibilityRole="button"
+            accessibilityHint="Atualiza o saldo da jornada"
+            onPress={pressHeader}
+            style={[styles.headerCard, styles.header]}>
+            <View style={styles.headerContent}>
+              <Text accessibilityRole="header" style={[styles.headerTitle, { color: lightGreen }]}>
+                PowerCatraca
+              </Text>
+              {easterEgg ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.easterEggText, { color: lightGreen }]}>
+                  Leia muitos livros e beba bastante água
+                </Text>
+              ) : (
+                <View style={styles.headerSummary}>
+                  <Text style={[JourneyType.label, { color: lightGreen }]}>
+                    {now ? `Situação Agora - ${clock(minute)}` : 'Situação Agora'}
+                  </Text>
+                  <Text
+                    selectable={Boolean(summary)}
+                    style={[
+                      summary ? JourneyType.summary : styles.awaitingMarks,
+                      { color: lightGreen },
+                    ]}>
+                    {summary ? balance(summary.current) : 'Aguardando marcações'}
+                  </Text>
+                  {summary ? (
+                    <Text style={[JourneyType.label, { color: lightGreen }]}>
+                      {summary.open ? ongoingJourneyLabel : 'Jornada encerrada'}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          </Pressable>
+          <Pressable
+            testID="journey-emoji-card"
+            accessibilityRole="button"
+            onPress={pressEmojiCard}
+            style={styles.emojiCard}>
+            <View
+              style={styles.emojiContent}
+              onLayout={({ nativeEvent }) => {
+                const { width, height } = nativeEvent.layout;
+                setEmojiBoxSize(Math.max(1, Math.floor(Math.min(width, height))));
+              }}>
+              <Text
+                accessibilityLabel={headerEmoji.label}
+                adjustsFontSizeToFit
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={[
+                  styles.emoji,
+                  {
+                    width: emojiBoxSize,
+                    height: emojiBoxSize,
+                    lineHeight: emojiBoxSize,
+                    fontSize: Math.max(1, Math.floor(emojiBoxSize * 0.85)),
+                  },
+                ]}>
+                {headerEmoji.emoji}
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+        <View style={[styles.section, { backgroundColor: surface }]}>
+          <Text
+            accessibilityRole="header"
+            style={[JourneyType.sectionTitle, { color: colors.sectionTitle }]}>
+            Marcações
           </Text>
-          <View style={styles.headerSummary}>
-            <Text style={[JourneyType.label, { color: lightGreen }]}>
-              {now ? `Saldo Agora · ${clock(minute)}` : 'Saldo Agora'}
-            </Text>
-            <Text
-              selectable={Boolean(visibleSummary)}
-              style={[
-                visibleSummary ? JourneyType.summary : styles.awaitingMarks,
-                { color: lightGreen },
-              ]}>
-              {visibleSummary ? balance(visibleSummary.current) : 'Aguardando marcações'}
-            </Text>
-            {concealed || visibleSummary ? (
-              <Text style={[JourneyType.label, { color: lightGreen }]}>
-                {concealed
-                  ? 'Conteúdo protegido'
-                  : visibleSummary?.open
-                    ? 'Jornada em andamento'
-                    : 'Jornada encerrada'}
-              </Text>
-            ) : null}
-          </View>
-        </Pressable>
-        <View style={[styles.sections, concealed && styles.concealed]}>
-          <View style={[styles.marksSection, { backgroundColor: surface }]}>
-            <Text
-              accessibilityRole="header"
-              style={[JourneyType.title, styles.sectionTitle, { color: dark ? lightGreen : blue }]}>
-              Marcações de hoje
-            </Text>
-            {marks.length ? (
-              <View style={styles.marksList}>
-                {marks.map((mark, index) => {
-                  const time = clock(mark);
-                  const serviceExit = mark < 0;
-                  const label =
-                    index % 2 === 0 ? 'Entrada' : serviceExit ? 'Saída a Serviço' : 'Saída';
-                  const content = (
-                    <>
-                      <Text style={[styles.markTime, markColor]}>{time}</Text>
-                      <Text style={[styles.markKind, markColor]}>({label})</Text>
-                    </>
-                  );
-                  return canToggleServiceExit(marks, index) ? (
-                    <Pressable
-                      key={index}
-                      accessibilityRole="togglebutton"
-                      accessibilityLabel={`${label} às ${time}`}
-                      accessibilityState={{
-                        checked: serviceExit,
-                        disabled: editingDisabled,
-                      }}
-                      disabled={editingDisabled}
-                      onPress={() => {
-                        changeServiceExit(index);
-                      }}
-                      style={({ pressed }) => [styles.markCard, pressed && styles.pressedMark]}>
-                      {content}
-                    </Pressable>
-                  ) : (
-                    <View key={index} style={styles.markCard}>
-                      {content}
-                    </View>
-                  );
-                })}
-              </View>
-            ) : ready && reloadState !== 'loading' ? (
-              <View style={styles.emptyMark}>
-                <Text style={styles.emptyMarkLabel}>Nenhuma marcação carregada</Text>
-              </View>
-            ) : null}
-            <View style={styles.editor}>
+          {marks.length ? (
+            <View style={styles.marksList}>
+              {marks.map((mark, index) => {
+                const time = clock(mark);
+                const serviceExit = mark < 0;
+                const label =
+                  index % 2 === 0 ? 'Entrada' : serviceExit ? 'Saída a Serviço' : 'Saída';
+                const content = (
+                  <>
+                    <Text style={[styles.markTime, markColor]}>{time}</Text>
+                    <Text style={[styles.markKind, markColor]}>({label})</Text>
+                  </>
+                );
+                return canToggleServiceExit(marks, index) ? (
+                  <Pressable
+                    key={index}
+                    accessibilityRole="togglebutton"
+                    accessibilityLabel={`${label} às ${time}`}
+                    accessibilityState={{
+                      checked: serviceExit,
+                      disabled: editingDisabled,
+                    }}
+                    disabled={editingDisabled}
+                    onPress={() => {
+                      changeServiceExit(index);
+                    }}
+                    style={({ pressed }) => [styles.markCard, pressed && styles.pressedMark]}>
+                    {content}
+                  </Pressable>
+                ) : (
+                  <View key={index} style={styles.markCard}>
+                    {content}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+          <View style={styles.editor}>
+            {editingMarks ? (
               <Text style={[styles.editorLabel, { color: ink }]}>
-                Editar marcações. Use parênteses para Saída a Serviço
+                Use parênteses para a Saída a Serviço
               </Text>
-              <View style={styles.editorControls}>
+            ) : null}
+            <View style={styles.editorControls}>
+              <View testID="marks-input-frame" style={styles.marksInputFrame}>
                 <TextInput
                   ref={marksInput}
                   accessibilityLabel="Marcações de hoje"
                   value={draft}
                   editable={!editingDisabled}
+                  onFocus={() => {
+                    setEditingMarks(true);
+                  }}
+                  onBlur={() => {
+                    setEditingMarks(false);
+                  }}
                   onChangeText={(text) => {
                     setDraft(text.replace(/\r\n?|\n/g, ' '));
                   }}
@@ -263,13 +462,6 @@ export default function JourneyScreen() {
                       : undefined
                   }
                   onLayout={process.env.EXPO_OS === 'web' ? resizeWebInput : undefined}
-                  onContentSizeChange={
-                    process.env.EXPO_OS === 'web'
-                      ? undefined
-                      : ({ nativeEvent }) => {
-                          setInputHeight(Math.ceil(nativeEvent.contentSize.height) + 2);
-                        }
-                  }
                   submitBehavior="blurAndSubmit"
                   enterKeyHint="done"
                   multiline
@@ -277,80 +469,121 @@ export default function JourneyScreen() {
                   autoCorrect={false}
                   autoCapitalize="none"
                   maxLength={4096}
-                  style={[styles.marksInput, { height: inputHeight }, markColor]}
+                  style={[styles.marksInput, markColor]}
                 />
-                <View style={styles.editorButtons}>
-                  <JourneyButton label="Aplicar" disabled={editingDisabled} onPress={apply} />
-                  <JourneyButton
-                    label="Reler marcações"
-                    disabled={editingDisabled}
-                    onPress={reloadMarks}
-                  />
-                </View>
               </View>
-            </View>
-            {conflict ? (
-              <Text accessibilityLiveRegion="polite" style={{ color: errorColor }}>
-                As marcações de hoje foram editadas manualmente e estão diferentes das
-                disponibilizadas pelo condomínio. Se quiser ler novamente as marcações clique no
-                botão &apos;Reler marcações&apos;. Os valores manuais serão substituídos
-              </Text>
-            ) : null}
-            {reloadState === 'loading' ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
-                <ActivityIndicator color={accent} />
-                <Text accessibilityLiveRegion="polite" style={{ color: muted }}>
-                  Relendo marcações…
-                </Text>
-              </View>
-            ) : null}
-            {reloadState === 'success' && !conflict ? (
-              <Text accessibilityLiveRegion="polite" style={{ color: colors.positive }}>
-                Marcações de ponto relidas do site do CEDSERJ
-              </Text>
-            ) : null}
-            {reloadState === 'failed' || reloadState === 'login' ? (
-              <View
-                style={{
-                  gap: Spacing.two,
-                  backgroundColor: surface,
-                  borderColor: colors.line,
-                  borderWidth: 1,
-                  padding: 12,
-                  borderRadius: 12,
-                }}>
+              {invalidDraft ? (
                 <Text
                   accessibilityRole="alert"
                   accessibilityLiveRegion="polite"
                   style={{ color: errorColor }}>
-                  {reloadState === 'failed'
-                    ? unreadMarks
-                    : 'Entre no CEDSERJ para obter as marcações.'}
+                  Marcações inválidas
                 </Text>
-                <JourneyButton label="Acessar CEDSERJ" onPress={openPortalExternally} />
+              ) : null}
+              <View style={styles.editorButtons}>
+                <JourneyButton label="Aplicar" disabled={editingDisabled} onPress={apply} />
+                <JourneyButton label="Reler" disabled={editingDisabled} onPress={reloadMarks} />
               </View>
-            ) : null}
-            {error ? (
-              <Text selectable accessibilityRole="alert" style={{ color: errorColor }}>
-                {error}
+            </View>
+          </View>
+          {incompleteTimes ? (
+            <View style={styles.incompleteNotice}>
+              <Text style={[styles.emptyMarkLabel, { color: errorColor }]}>
+                Nenhuma marcação carregada
               </Text>
-            ) : null}
-            {storageError ? (
-              <Text accessibilityRole="alert" style={{ color: errorColor }}>
-                {storageError}
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={{ color: errorColor }}>
+                As marcações lidas parecem estar incompletas:
+                {'\n\n'}
+                <Text style={styles.incompleteTimes}>{incompleteTimes.join(' · ')}</Text>
+                {'\n\n'}
+                Clique no botão abaixo e verifique no site do CEDSERJ
               </Text>
-            ) : null}
-            {summary?.open && config ? (
-              <>
-                <Text style={[JourneyType.label, { color: muted }]}>
-                  Tabela em uso · {config.id === 'custom' ? 'Personalizada' : config.id} ·{' '}
-                  {clock(config.flexivel[0])}–{clock(config.flexivel[1])}
-                </Text>
-                <View style={styles.projections}>
-                  {[
-                    { label: 'Agora', time: minute, balance: summary.current },
-                    ...summary.projections,
-                  ].map((projection) => (
+              <JourneyButton label="Acessar CEDSERJ" onPress={openPortalExternally} />
+            </View>
+          ) : null}
+          {conflict ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: errorColor }}>
+              As marcações de hoje foram editadas manualmente e estão diferentes das
+              disponibilizadas pelo condomínio. Se quiser ler novamente as marcações clique no botão
+              &apos;Reler&apos;. Os valores manuais serão substituídos
+            </Text>
+          ) : null}
+          {reloadState === 'loading' ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
+              <ActivityIndicator color={accent} />
+              <Text accessibilityLiveRegion="polite" style={{ color: muted }}>
+                {portalLogin
+                  ? 'Aguardando autenticação…'
+                  : reading?.intent === 'reload'
+                    ? 'Relendo marcações…'
+                    : 'Consultando marcações…'}
+              </Text>
+            </View>
+          ) : null}
+          {reloadState === 'success' && !conflict ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: colors.positive }}>
+              Marcações de ponto relidas do site do CEDSERJ
+            </Text>
+          ) : null}
+          {reloadState === 'failed' || reloadState === 'login' ? (
+            <View
+              style={{
+                gap: Spacing.two,
+                backgroundColor: surface,
+                borderColor: colors.line,
+                borderWidth: 1,
+                padding: 12,
+                borderRadius: 12,
+              }}>
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={{ color: errorColor }}>
+                {reloadState === 'failed' ? unreadMarks : 'Usuário não autenticado'}
+              </Text>
+              {reloadState === 'login' ? (
+                <JourneyButton label="Autenticar no CEDSERJ" onPress={authenticate} />
+              ) : (
+                <JourneyButton label="Acessar CEDSERJ" onPress={openPortalExternally} />
+              )}
+            </View>
+          ) : null}
+          {reloadState === 'unavailable' ? (
+            <JourneyButton label="Autenticar no CEDSERJ" onPress={authenticate} />
+          ) : null}
+          {error ? (
+            <Text selectable accessibilityRole="alert" style={{ color: errorColor }}>
+              {error}
+            </Text>
+          ) : null}
+          {storageError ? (
+            <Text accessibilityRole="alert" style={{ color: errorColor }}>
+              {storageError}
+            </Text>
+          ) : null}
+          {warnings.map((warning) => (
+            <Text key={warning} style={{ color: errorColor }}>
+              {warning}
+            </Text>
+          ))}
+        </View>
+        {config && (summary || showEmptyMarks || preferredExitReadError) ? (
+          <View style={[styles.section, { backgroundColor: surface }]}>
+            <Text
+              accessibilityRole="header"
+              style={[JourneyType.sectionTitle, { color: colors.sectionTitle }]}>
+              Jornadas
+            </Text>
+            {summary?.open ? (
+              <View style={styles.projections}>
+                {[
+                  { label: 'Agora', time: minute, balance: summary.current },
+                  ...summary.projections,
+                ].flatMap((projection) => {
+                  const card = (
                     <View key={projection.label} style={styles.projectionCard}>
                       <Text style={styles.projectionLabel}>{projection.label}</Text>
                       <Text selectable style={styles.projectionTime}>
@@ -365,114 +598,155 @@ export default function JourneyScreen() {
                             styles.projectionBalance,
                             {
                               color:
-                                projection.balance === null
-                                  ? gray
-                                  : projection.balance < 0
-                                    ? red
-                                    : blue,
+                                projection.balance === null || projection.balance < 0 ? red : blue,
                             },
                           ]}>
                           {balance(projection.balance)}
                         </Text>
                       )}
                     </View>
-                  ))}
-                </View>
-              </>
-            ) : ready && reloadState !== 'loading' && !marks.length ? (
-              <View style={styles.situationCard}>
-                <Text style={styles.projectionLabel}>Situação</Text>
-                <Text style={styles.projectionTime}>Sem marcações</Text>
+                  );
+                  return projection.label === 'Jornada 6h00' ? [card, preferredCard] : [card];
+                })}
+              </View>
+            ) : summary || showEmptyMarks ? (
+              <View style={styles.projections}>
+                {summary ? (
+                  preferredCard
+                ) : (
+                  <View style={styles.situationCard}>
+                    <Text style={styles.projectionLabel}>Situação</Text>
+                    <Text style={styles.projectionTime}>Sem marcações</Text>
+                  </View>
+                )}
               </View>
             ) : null}
-            {warnings.map((warning) => (
-              <Text key={warning} style={{ color: errorColor }}>
-                {warning}
+            {preferredExitReadError ? (
+              <Text accessibilityRole="alert" style={{ color: errorColor }}>
+                Não foi possível abrir o horário de saída preferido.
               </Text>
-            ))}
+            ) : null}
           </View>
-          {settings ? (
-            <ScheduleEditor
-              config={settings.active}
-              custom={settings.custom}
-              onChange={changeSchedule}
-              colors={colors}
-            />
-          ) : null}
-          {scheduleReadError ? (
-            <Text accessibilityRole="alert" style={{ color: errorColor }}>
-              Não foi possível abrir a tabela de horário salva.
+        ) : null}
+        {settings ? (
+          <ScheduleEditor
+            config={settings.active}
+            custom={settings.custom}
+            onChange={changeSchedule}
+            colors={colors}
+          />
+        ) : null}
+        {scheduleReadError ? (
+          <Text accessibilityRole="alert" style={{ color: errorColor }}>
+            Não foi possível abrir a tabela de horário salva.
+          </Text>
+        ) : null}
+        <View
+          onLayout={({ nativeEvent }) => {
+            if (!privacyExpanded || !privacyScroll.current) return;
+            const { y, height } = nativeEvent.layout;
+            requestAnimationFrame(() => {
+              if (!privacyScroll.current) return;
+              privacyScroll.current = false;
+              const margin = Math.max(0, (viewportHeight.current - height) / 2);
+              scrollView.current?.scrollTo({ y: Math.max(0, y - margin), animated: true });
+            });
+          }}
+          style={{ gap: 12 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: privacyExpanded }}
+            onPress={() => {
+              privacyScroll.current = !privacyExpanded;
+              setPrivacyExpanded(!privacyExpanded);
+            }}>
+            <Text style={[JourneyType.title, { color: ink }]}>
+              Privacidade e Segurança{'\n'}Toque aqui para saber mais
             </Text>
-          ) : null}
-          <View style={{ gap: 12 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: privacyExpanded }}
-              onPress={() => {
-                setPrivacyExpanded((expanded) => !expanded);
-              }}>
-              <Text style={[JourneyType.title, { color: ink }]}>
-                Privacidade e Segurança - toque aqui para saber mais
+          </Pressable>
+          {privacyExpanded ? (
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: muted }}>
+                A PowerCatraca não tem acesso ao seu usuário e senha. O login é feito diretamente no
+                site oficial do CEDSERJ e é utilizado apenas para obter as marcações de ponto. Para
+                ler os dados da área logada, o app usa apenas o endereço{' '}
+                <Text
+                  accessibilityRole="link"
+                  onPress={openPortalExternally}
+                  style={{ color: ink }}>
+                  https://app.cedserj.com.br/Marcacoes
+                </Text>
+                . Ou seja, nenhum outro dado do seu usuário que possa estar presente na área logada
+                do site do CEDSERJ é acessado.
               </Text>
-            </Pressable>
-            {privacyExpanded ? (
-              <View style={{ gap: 8 }}>
-                <Text style={{ color: muted }}>
-                  A PowerCatraca não tem acesso ao seu usuário e senha. O login é feito diretamente
-                  no site oficial do CEDSERJ e é utilizado apenas para obter as marcações de ponto.
-                  Para ler os dados da área logada, o app usa apenas o endereço{' '}
-                  <Text
-                    accessibilityRole="link"
-                    onPress={openPortalExternally}
-                    style={{ color: ink }}>
-                    https://app.cedserj.com.br/Marcacoes
-                  </Text>
-                  . Ou seja, nenhum outro dado do seu usuário que possa estar presente na área
-                  logada do site do CEDSERJ é acessado.
-                </Text>
-                <Text style={{ color: muted }}>
-                  Ao logar no portal do condomínio, você utiliza a infraestrutura oficial do
-                  CEDSERJ, como se estivesse acessando diretamente pelo site ou app oficial deles. A
-                  tela do portal pode passar pelas páginas de login e redirecionamento. O app lê a
-                  tabela de marcações sem modificar os dados ou o código do site.
-                </Text>
-                <Text style={{ color: muted }}>
-                  Os cookies utilizados são os definidos pelo próprio site do condomínio e são
-                  utilizados apenas para manter sua sessão logada por mais tempo. O navegador ou a
-                  tela do portal envia esses cookies diretamente ao CEDSERJ, sem que a PowerCatraca
-                  os acesse.
-                </Text>
-                <Text style={{ color: muted }}>
-                  Nenhum dado sobre sua jornada sai daqui. A PowerCatraca apenas obtém as marcações
-                  de ponto do dia, realiza os cálculos localmente e exibe as informações no app.
-                  Nada é transmitido para outros locais.
-                </Text>
-                <Text style={{ color: muted }}>
-                  A PowerCatraca preza pelo correto uso da infraestrutura do CEDSERJ. Não são feitos
-                  acessos contínuos ao site. Ele é requisitado apenas quando você precisa logar ou
-                  ler as marcações do dia. O app lê as marcações de ponto apenas quando você o abre
-                  ou clica no botão &apos;Reler marcações&apos;.
-                </Text>
-                <Text style={{ color: muted }}>
-                  As marcações ficam salvas neste dispositivo para uso no próprio dia. A tabela de
-                  horário fica salva para as próximas jornadas.
-                </Text>
-              </View>
-            ) : null}
-          </View>
+              <Text style={{ color: muted }}>
+                Ao logar no portal do condomínio, você utiliza a infraestrutura oficial do CEDSERJ,
+                como se estivesse acessando diretamente pelo site ou aplicativo oficial deles. A
+                PowerCatraca lê a tabela de marcações sem modificar os dados ou o código do site.
+              </Text>
+              <Text style={{ color: muted }}>
+                Os cookies utilizados são os definidos pelo próprio site do condomínio e são
+                utilizados apenas para manter sua sessão logada por mais tempo. O navegador ou a
+                tela do portal envia esses cookies diretamente ao CEDSERJ, sem que a PowerCatraca os
+                acesse.
+              </Text>
+              <Text style={{ color: muted }}>
+                Nenhum dado sobre sua jornada sai daqui. A PowerCatraca apenas obtém as marcações de
+                ponto do dia, realiza os cálculos localmente e exibe as informações no app. Nada é
+                transmitido para outros locais.
+              </Text>
+              <Text style={{ color: muted }}>
+                A PowerCatraca preza pelo correto uso da infraestrutura do CEDSERJ. Não são feitos
+                acessos contínuos ao site. Ele é requisitado apenas quando você precisa logar ou ler
+                as marcações do dia. O app consulta as marcações ao abrir, ao concluir a
+                autenticação ou ao tocar em &apos;Reler&apos;.
+              </Text>
+              <Text style={{ color: muted }}>
+                As marcações ficam salvas neste dispositivo para uso no próprio dia. A tabela de
+                horário fica salva para as próximas jornadas.
+                {process.env.EXPO_OS !== 'web'
+                  ? ' Todos os dados armazenados são excluídos se você desinstalar o app da PowerCatraca.'
+                  : ''}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
+      {pickingExit && config ? (
+        <PreferredExitPicker
+          range={config.flexivel}
+          initialTime={preferredTime}
+          colors={colors}
+          onSave={changePreferredExit}
+          onClose={() => {
+            setPickingExit(false);
+          }}
+        />
+      ) : null}
       {reading ? (
         <PortalView
           key={reading.id}
           requestId={reading.id}
           day={reading.day}
-          concealed={concealed}
+          interactive={reading.intent === 'authenticate'}
+          concealed={portalConcealed}
           ink={ink}
           surface={surface}
           onFailure={fail}
           onMarks={receive}
           onLogin={showLogin}
+          onCancel={cancelAuthentication}
+        />
+      ) : null}
+      {easterEgg ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Fechar mensagem"
+          onPress={() => {
+            setEasterEgg(false);
+            updateClock();
+          }}
+          style={StyleSheet.absoluteFill}
         />
       ) : null}
     </SafeAreaView>
@@ -488,19 +762,35 @@ const styles = StyleSheet.create({
     paddingBottom: 48,
     gap: Spacing.four,
   },
-  header: {
-    gap: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 20,
+  headerRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  headerCard: {
+    backgroundColor: PowerCatracaColors.darkGreen,
     borderRadius: 24,
     borderCurve: 'continuous',
   },
+  header: { flexGrow: 2, flexShrink: 1, flexBasis: 0, minWidth: 0 },
+  headerContent: { gap: 4, paddingHorizontal: 16, paddingVertical: 20 },
+  emojiCard: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
+  emojiContent: {
+    position: 'absolute',
+    top: 10,
+    bottom: 10,
+    left: 10,
+    right: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emoji: {
+    fontFamily: Platform.OS === 'ios' ? 'AppleColorEmoji' : undefined,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
   headerTitle: { fontSize: 26, fontWeight: '700' },
   headerSummary: { gap: 4 },
+  easterEggText: { fontSize: 22, fontWeight: '700' },
   awaitingMarks: { fontSize: 24, fontWeight: '700' },
-  sections: { width: '100%', minWidth: 0, gap: Spacing.four },
-  concealed: { display: 'none' },
-  marksSection: {
+  section: {
     width: '100%',
     minWidth: 0,
     gap: 14,
@@ -508,7 +798,6 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderCurve: 'continuous',
   },
-  sectionTitle: { fontWeight: '700' },
   marksList: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
@@ -516,14 +805,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
-  emptyMark: {
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    padding: 12,
-    borderRadius: 10,
-    backgroundColor: PowerCatracaColors.lightGreen,
-  },
-  emptyMarkLabel: { color: '#172922', fontSize: 16, fontWeight: '800' },
+  emptyMarkLabel: { fontWeight: '700' },
+  incompleteNotice: { gap: 10 },
+  incompleteTimes: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   markCard: {
     width: 92,
     flexShrink: 1,
@@ -543,21 +827,22 @@ const styles = StyleSheet.create({
   markKind: { color: '#172922', fontSize: 14, fontWeight: '700', textAlign: 'center' },
   editor: { minWidth: 0, gap: 6 },
   editorLabel: { fontSize: 16, fontWeight: '700' },
-  editorControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
+  editorControls: { width: '100%', gap: 10 },
   editorButtons: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', gap: 8 },
-  marksInput: {
-    flexBasis: 280,
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: '100%',
+  marksInputFrame: {
+    width: '100%',
     minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    justifyContent: 'center',
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#A9C5B7',
     backgroundColor: '#FFFFFF',
+  },
+  marksInput: {
+    width: '100%',
+    minWidth: 0,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     color: '#172922',
     fontSize: 16,
     fontVariant: ['tabular-nums'],
@@ -593,5 +878,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
+  unsetPreferredTime: { color: '#000000' },
   projectionBalance: { fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
 });

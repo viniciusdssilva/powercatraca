@@ -5,13 +5,15 @@ import { runInNewContext, Script } from 'node:vm';
 import {
   balance,
   formatMarks,
+  journeyStatus,
   parseMarks,
+  projectPreferredExit,
   schedules,
   summarize,
   toggleServiceExit,
 } from '../../src/domain/journey';
 import { catraca, type Motor, type Schedule } from '../../src/domain/motor';
-import { normalizeScheduleField, scheduleDraft, validateSchedule } from '../../src/domain/schedule';
+import { maskScheduleField, scheduleDraft, validateSchedule } from '../../src/domain/schedule';
 
 test('preserva literalmente o motor do bookmarklet atual', () => {
   const legacy = readFileSync('legacy/src/powercatraca.js', 'utf8');
@@ -77,6 +79,50 @@ test('reproduz os cartões do bookmarklet com as marcações relatadas na tabela
   ]);
   expect(summarize(marks, config, 826)?.current).toBeNull();
   expect(summarize(marks, config, 1320)?.current).toBe(116);
+  expect(projectPreferredExit([...marks, 1204], config, null)).toEqual({
+    time: 1125,
+    balance: -64,
+  });
+  expect(projectPreferredExit([660, 780, 840], config, null)).toEqual({ time: 1125, balance: 0 });
+});
+
+test('seleciona o emoji a partir da situação e dos horários calculados', () => {
+  const config = schedules[3];
+  const marks = [660, 780, 840];
+  const emojiAt = (now: number, input: readonly number[] = marks, table = config) =>
+    journeyStatus({
+      summary: summarize(input, table, now),
+      config: table,
+      marks: input,
+      now,
+      invalidMarks: false,
+    }).emoji;
+
+  expect(emojiAt(690, [])).toBe('🤷');
+  expect(emojiAt(690)).toBe('😔');
+  const cases = [
+    [1049, '🫪'],
+    [1050, '🫣'],
+    [1074, '🫣'],
+    [1075, '🤯'],
+    [1079, '🤯'],
+    [1080, '🫣'],
+    [1125, '🫡'],
+    [1139, '🫡'],
+    [1140, '🏃‍➡️'],
+    [1141, '😎'],
+    [1200, '😎'],
+    [1201, '🤩'],
+    [1320, '🤩'],
+    [1321, '🫩'],
+  ] as const;
+  for (const [now, emoji] of cases) expect(emojiAt(now)).toBe(emoji);
+  expect(emojiAt(1350, [...marks, 1139])).toBe('🫡');
+  expect(emojiAt(1350, [...marks, 1140])).toBe('🏃‍➡️');
+  expect(emojiAt(1350, [...marks, 1320])).toBe('🤩');
+  const extended = { ...config, max: 180, flexivel: [660, 1380] } satisfies Schedule;
+  expect(emojiAt(1321, marks, extended)).toBe('🫩');
+  expect(emojiAt(1280, [...marks, 1180, 1200], { ...config, max: 0 })).toBe('🏃‍➡️');
 });
 
 test('compara cartões e saldo minuto a minuto com o bookmarklet RC7 em cenários sintéticos', () => {
@@ -221,7 +267,10 @@ test('confere todos os campos da tabela e reconhece as cinco predefinições', (
   ).toEqual({
     config: { id: 'custom', flexivel: [660, 1320], almoco: null, jornada: 390, max: 0 },
   });
-  expect(normalizeScheduleField('9:00')).toBe('09:00');
+  expect(maskScheduleField('9:00')).toBe('09:00');
+  expect(validateSchedule({ ...draft, flexStart: '00:00', flexEnd: '23:59' })).toMatchObject({
+    config: { flexivel: [0, 1439] },
+  });
   expect(validateSchedule({ ...draft, flexStart: '', flexEnd: '20:3' })).toEqual({
     errors: { flexStart: 'Preenchimento obrigatório', flexEnd: 'Valor incorreto' },
   });

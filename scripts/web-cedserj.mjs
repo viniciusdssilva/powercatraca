@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -12,10 +13,12 @@ const appOrigin = 'http://localhost:8081';
 // The portal's footer comes after the server-rendered table and before its scripts.
 const waitForMarks = `(() => {
   if (location.origin !== ${JSON.stringify(portalOrigin)} ||
-      location.pathname.toLowerCase() !== ${JSON.stringify(marksPath.toLowerCase())})
+      location.pathname.replace(/\\/$/, '').toLowerCase() !== ${JSON.stringify(marksPath.toLowerCase())})
     return { kind: 'unreadable', reason: 'pagina-alterada' };
   if (document.readyState === 'loading' && !document.querySelector('footer.footer'))
     return false;
+  const portalOrigin = ${JSON.stringify(portalOrigin)};
+  const loginPath = ${JSON.stringify(loginPath)};
   return (${readMarksPage.toString()})(document);
 })()`;
 
@@ -62,14 +65,19 @@ function today() {
 }
 
 async function start() {
-  if (!(process.platform === 'win32' && process.env.LOCALAPPDATA))
-    throw new Error('O leitor local está configurado para o Edge no Windows.');
+  const profileRoot =
+    process.platform === 'darwin'
+      ? join(homedir(), 'Library', 'Application Support')
+      : process.platform === 'win32'
+        ? process.env.LOCALAPPDATA
+        : undefined;
+  if (!profileRoot) throw new Error('O leitor local requer o Microsoft Edge no macOS ou Windows.');
   if (await portIsOpen())
     throw new Error(
       'A porta 8081 está em uso. Encerre o Expo anterior e rode o comando novamente.',
     );
 
-  const profile = join(process.env.LOCALAPPDATA, 'PowerCatraca', 'cedserj-playwright');
+  const profile = join(profileRoot, 'PowerCatraca', 'cedserj-playwright');
   let context;
   try {
     context = await chromium.launchPersistentContext(profile, {
@@ -81,7 +89,7 @@ async function start() {
     });
   } catch {
     throw new Error(
-      'Não foi possível abrir o perfil do Edge. Feche a janela anterior do Playwright.',
+      'Não foi possível abrir o perfil do Edge. Verifique se o Microsoft Edge está instalado e se a janela do leitor local já está aberta.',
     );
   }
 
@@ -137,13 +145,14 @@ async function start() {
       if (!navigation) return readingFailure('navegacao-sem-resposta');
       const pageUrl = new URL(navigation.url());
       if (pageUrl.origin !== portalOrigin) return readingFailure('redirecionamento-externo');
-      if (pageUrl.pathname.toLowerCase() === loginPath.toLowerCase() && navigation.ok()) {
-        await portalPage.bringToFront();
+      const path = pageUrl.pathname.replace(/\/$/, '').toLowerCase();
+      if (
+        (path === loginPath.toLowerCase() && navigation.ok()) ||
+        (path === marksPath.toLowerCase() && navigation.status() === 401)
+      )
         return { status: 401 };
-      }
       if (!navigation.ok()) return readingFailure(`portal-http-${navigation.status()}`);
-      if (pageUrl.pathname.toLowerCase() !== marksPath.toLowerCase())
-        return readingFailure('redirecionamento-no-portal');
+      if (path !== marksPath.toLowerCase()) return readingFailure('redirecionamento-no-portal');
 
       const handle = await portalPage.waitForFunction(waitForMarks, undefined, {
         polling: 100,
@@ -151,6 +160,7 @@ async function start() {
       });
       const payload = await handle.jsonValue();
       await handle.dispose();
+      if (payload.kind === 'login') return { status: 401 };
       if (payload.kind !== 'marks') return readingFailure(payload.reason);
       if (payload.day !== day) return readingFailure('data-divergente');
       return { status: 200, json: payload };

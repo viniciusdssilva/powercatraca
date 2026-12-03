@@ -9,33 +9,54 @@ import {
   type DayMarks,
 } from '@/domain/day-marks';
 import { formatMarks, parseMarks, toggleServiceExit } from '@/domain/journey';
-import { localDay, portalMarksUrl, PortalSequenceError } from '@/portal/cedserj';
+import {
+  localDay,
+  portalMarksUrl,
+  PortalRequestError,
+  PortalSequenceError,
+} from '@/portal/cedserj';
 import { reloadWebMarks } from '@/portal/reload-web';
 import { loadDayMarks, saveDayMarks } from '@/storage/journey-storage';
+
+type ReadingIntent = 'automatic' | 'reload' | 'authenticate';
 
 interface Reading {
   id: number;
   day: string;
-  replaceManual: boolean;
+  intent: ReadingIntent;
   controller: AbortController;
 }
 
-type ReadingState = 'idle' | 'loading' | 'login' | 'success' | 'failed' | 'review';
+type ReadingState = 'idle' | 'loading' | 'login' | 'success' | 'failed' | 'unavailable' | 'review';
+
+const marksReadError = 'Não foi possível abrir as marcações salvas neste dispositivo.';
 
 export function useDayMarks(refreshTime: () => void) {
-  const [record, setRecord] = useState(emptyMarks);
-  const [draft, setDraft] = useState('');
+  const [initial] = useState(() => {
+    if (process.env.EXPO_OS === 'web') return { day: '', record: emptyMarks, error: '' };
+    const day = localDay(new Date());
+    try {
+      const record = loadDayMarks(day, { removeInvalid: false });
+      return { day: record === emptyMarks ? '' : day, record, error: '' };
+    } catch {
+      return { day: '', record: emptyMarks, error: marksReadError };
+    }
+  });
+  const [record, setRecord] = useState(initial.record);
+  const [draft, setDraft] = useState(() => formatMarks(initial.record.marks));
+  const [invalidDraft, setInvalidDraft] = useState(false);
+  const [incompleteTimes, setIncompleteTimes] = useState<readonly string[] | null>(null);
   const [error, setError] = useState('');
-  const [storageError, setStorageError] = useState('');
-  const [ready, setReady] = useState(false);
+  const [storageError, setStorageError] = useState(initial.error);
+  const [ready, setReady] = useState(Boolean(initial.day));
   const [reading, setReading] = useState<Reading | null>(null);
   const [readingState, setReadingState] = useState<ReadingState>('idle');
-  const [portalLogin, setPortalLogin] = useState(false);
-  const activeDay = useRef('');
+  const activeDay = useRef(initial.day);
   const pending = useRef<Reading | null>(null);
   const serial = useRef(0);
-  const current = useRef(emptyMarks);
-  const retryOnReturn = useRef<{ replaceManual: boolean; armed: boolean } | null>(null);
+  const current = useRef(initial.record);
+  const retryOnReturn = useRef<ReadingIntent | null>(null);
+  const session = useRef<'unknown' | 'login-required' | 'verified'>('unknown');
 
   const commit = useCallback(
     (day: string, next: DayMarks) => {
@@ -62,14 +83,15 @@ export function useDayMarks(refreshTime: () => void) {
       retryOnReturn.current = null;
       setReading(null);
       setReadingState('idle');
-      setPortalLogin(false);
+      setInvalidDraft(false);
+      setIncompleteTimes(null);
       setError('');
       let saved = emptyMarks;
       try {
         saved = loadDayMarks(day);
         setStorageError('');
       } catch {
-        setStorageError('Não foi possível abrir as marcações salvas neste dispositivo.');
+        setStorageError(marksReadError);
       }
       current.current = saved;
       setRecord(saved);
@@ -84,7 +106,6 @@ export function useDayMarks(refreshTime: () => void) {
     pending.current = null;
     request.controller.abort();
     setReading(null);
-    setPortalLogin(false);
     setReadingState(state);
     return true;
   }, []);
@@ -94,12 +115,25 @@ export function useDayMarks(refreshTime: () => void) {
       const request = pending.current;
       if (request?.id !== id) return;
       if (issue instanceof PortalSequenceError) {
-        if (finishReading(request, 'review')) setError(issue.message);
-      } else if (finishReading(request, 'failed') && process.env.EXPO_OS === 'web') {
-        retryOnReturn.current = { replaceManual: request.replaceManual, armed: false };
+        const today = localDay(new Date());
+        if (request.day !== today) {
+          syncDay(today);
+          return;
+        }
+        session.current = 'verified';
+        if (finishReading(request, 'review')) setIncompleteTimes(issue.times);
+        return;
+      }
+      const state =
+        request.intent === 'reload' && session.current === 'verified' ? 'failed' : 'unavailable';
+      if (finishReading(request, state)) {
+        if (issue instanceof PortalRequestError) setError(issue.message);
+        else if (state === 'unavailable') {
+          setError('Não foi possível consultar o CEDSERJ. Toque em Reler para tentar novamente.');
+        }
       }
     },
-    [finishReading],
+    [finishReading, syncDay],
   );
 
   const receive = useCallback(
@@ -110,6 +144,7 @@ export function useDayMarks(refreshTime: () => void) {
         return;
       }
       if (!finishReading(request, 'success')) return;
+      session.current = 'verified';
       // Read the latest writes from another tab before merging an automatic fetch.
       let saved = current.current;
       if (process.env.EXPO_OS === 'web') {
@@ -120,23 +155,25 @@ export function useDayMarks(refreshTime: () => void) {
           // The in-memory copy is still available.
         }
       }
-      commit(today, receiveOfficialMarks(saved, incoming, request.replaceManual));
+      commit(today, receiveOfficialMarks(saved, incoming, request.intent === 'reload'));
     },
     [commit, finishReading, syncDay],
   );
 
   const beginReading = useCallback(
-    (replaceManual: boolean) => {
+    (intent: ReadingIntent) => {
       const day = localDay(new Date());
       syncDay(day);
       if (pending.current) return;
       retryOnReturn.current = null;
       setError('');
+      setInvalidDraft(false);
+      setIncompleteTimes(null);
       setReadingState('loading');
       const request: Reading = {
         id: ++serial.current,
         day,
-        replaceManual,
+        intent,
         controller: new AbortController(),
       };
       pending.current = request;
@@ -149,9 +186,10 @@ export function useDayMarks(refreshTime: () => void) {
       }, 30000);
       void reloadWebMarks(day, request.controller.signal)
         .then((incoming) => {
+          if (pending.current !== request) return;
           if (incoming === 'login') {
-            if (finishReading(request, 'login'))
-              retryOnReturn.current = { replaceManual, armed: false };
+            session.current = 'login-required';
+            finishReading(request, 'login');
           } else receive(request, incoming);
         })
         .catch((issue: unknown) => {
@@ -166,7 +204,7 @@ export function useDayMarks(refreshTime: () => void) {
 
   useEffect(() => {
     const start = setTimeout(() => {
-      beginReading(false);
+      beginReading('automatic');
       setReady(true);
     }, 0);
     return () => {
@@ -180,12 +218,13 @@ export function useDayMarks(refreshTime: () => void) {
     if (process.env.EXPO_OS !== 'web') return;
     function retry() {
       const previous = retryOnReturn.current;
-      if (document.visibilityState === 'visible' && previous?.armed)
-        beginReading(previous.replaceManual);
+      if (document.visibilityState === 'visible' && previous) beginReading(previous);
     }
     document.addEventListener('visibilitychange', retry);
+    window.addEventListener('focus', retry);
     return () => {
       document.removeEventListener('visibilitychange', retry);
+      window.removeEventListener('focus', retry);
     };
   }, [beginReading]);
 
@@ -196,9 +235,24 @@ export function useDayMarks(refreshTime: () => void) {
     },
     [receive],
   );
-  const showLogin = useCallback((id: number) => {
-    if (pending.current?.id === id) setPortalLogin(true);
-  }, []);
+  const showLogin = useCallback(
+    (id: number) => {
+      const request = pending.current;
+      if (request?.id !== id) return;
+      session.current = 'login-required';
+      if (request.intent !== 'authenticate') finishReading(request, 'login');
+    },
+    [finishReading],
+  );
+  const cancelAuthentication = useCallback(
+    (id: number) => {
+      const request = pending.current;
+      if (request?.id === id) {
+        finishReading(request, session.current === 'login-required' ? 'login' : 'unavailable');
+      }
+    },
+    [finishReading],
+  );
 
   function apply() {
     if (!ready || pending.current) return;
@@ -207,14 +261,18 @@ export function useDayMarks(refreshTime: () => void) {
       syncDay(day);
       return;
     }
+    setIncompleteTimes(null);
+    setError('');
+    if (readingState === 'success' || readingState === 'review') setReadingState('idle');
+    let edited: number[];
     try {
-      const edited = parseMarks(draft);
-      commit(day, applyManualMarks(current.current, edited));
-      setError('');
-      if (readingState === 'success') setReadingState('idle');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Não foi possível ler as marcações.');
+      edited = parseMarks(draft);
+    } catch {
+      setInvalidDraft(true);
+      return;
     }
+    setInvalidDraft(false);
+    commit(day, applyManualMarks(current.current, edited));
   }
 
   function changeServiceExit(index: number) {
@@ -246,15 +304,25 @@ export function useDayMarks(refreshTime: () => void) {
 
   function reloadMarks() {
     Keyboard.dismiss();
-    beginReading(true);
+    beginReading('reload');
   }
 
   function openPortalExternally() {
+    void Linking.openURL(portalMarksUrl(localDay(new Date()))).catch(() => {
+      setError('Não foi possível abrir o site do CEDSERJ.');
+    });
+  }
+
+  function authenticate() {
+    Keyboard.dismiss();
+    if (process.env.EXPO_OS !== 'web') {
+      beginReading('authenticate');
+      return;
+    }
+    retryOnReturn.current = 'authenticate';
     const url = portalMarksUrl(localDay(new Date()));
-    const retry = retryOnReturn.current;
-    if (retry) retry.armed = true;
     void Linking.openURL(url).catch(() => {
-      if (retry) retry.armed = false;
+      retryOnReturn.current = null;
       setError('Não foi possível abrir o site do CEDSERJ.');
     });
   }
@@ -268,12 +336,14 @@ export function useDayMarks(refreshTime: () => void) {
       !matchesOfficial(record.marks, record.official),
     draft,
     setDraft,
+    invalidDraft,
+    incompleteTimes,
     error,
     storageError,
     ready,
     reading,
     readingState,
-    portalLogin,
+    portalLogin: reading?.intent === 'authenticate',
     syncDay,
     apply,
     changeServiceExit,
@@ -282,5 +352,7 @@ export function useDayMarks(refreshTime: () => void) {
     receive: receivePortal,
     fail,
     showLogin,
+    cancelAuthentication,
+    authenticate,
   };
 }

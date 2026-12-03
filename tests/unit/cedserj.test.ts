@@ -30,6 +30,7 @@ function runReader(html: string, frameUrl = url): string[] {
     },
   };
   runInNewContext(readMarksScript, {
+    URL,
     window: frame,
     location: new URL(frameUrl),
     document: new DOMParser().parseFromString(html, 'text/html'),
@@ -47,6 +48,18 @@ test('a tabela da página salva produz as quatro batidas do dia truncadas em min
   expect(() => readWebMarks('<p>Login</p>', url, date)).toThrow();
   expect(runReader(html, 'https://app.cedserj.com.br/Identity/Account/Login')).toHaveLength(0);
   expect(() => decodeMarksMessage(url, messages[0], '2026-11-25')).toThrow();
+});
+
+test('identifica formulário oficial na resposta de marcações e rejeita formulários externos', () => {
+  const form =
+    '<form method="post" action="/Identity/Account/Login?ReturnUrl=%2FMarcacoes">' +
+    '<input type="password" name="Input.Password"></form>';
+  expect(runReader(form)).toEqual(['{"kind":"login"}']);
+  expect(readWebMarks(form, url, date)).toBe('login');
+  expect(() => readWebMarks(form, 'https://other.example/Marcacoes', date)).toThrow();
+  const external = form.replace('action="/', 'action="https://other.example/');
+  expect(() => readWebMarks(external, url, date)).toThrow();
+  expect(() => readWebMarks(form.replace('type="password"', 'type="text"'), url, date)).toThrow();
 });
 
 test('lê a tabela em ordem decrescente com paginação de uma única página', () => {
@@ -115,7 +128,7 @@ test('importa batidas repetidas no mesmo minuto sem apagar sentidos opostos', ()
     PortalSequenceError,
   );
   expect(() => readWebMarks(document.documentElement.outerHTML, url, date)).toThrow(
-    '12:51:13 Entrada · 12:56:35 Entrada · 14:22:49 Saída',
+    expect.objectContaining({ times: ['12:51', '12:56', '14:22', '14:53', '19:20'] }),
   );
 });
 

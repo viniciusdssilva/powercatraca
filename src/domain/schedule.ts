@@ -40,9 +40,12 @@ function minutes(input: string): number | undefined {
   return match ? Number(match[1]) * 60 + Number(match[2]) : undefined;
 }
 
-export function normalizeScheduleField(value: string) {
-  const time = minutes(value);
-  return time === undefined ? value : clock(time);
+export function maskScheduleField(value: string) {
+  const trimmed = value.trim();
+  const time = minutes(trimmed);
+  if (time !== undefined) return clock(time);
+  const digits = trimmed.replace(/[^0-9]/g, '').slice(0, 4);
+  return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
 }
 
 export function validateSchedule(

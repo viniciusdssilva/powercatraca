@@ -25,10 +25,10 @@ function readRecord(key: string): Record<string, unknown> | null {
   return null;
 }
 
-export function loadDayMarks(day: string): DayMarks {
+export function loadDayMarks(day: string, { removeInvalid = true } = {}): DayMarks {
   const value = readRecord(marksKey);
   if (value?.day !== day) {
-    removeLocal(marksKey);
+    if (removeInvalid) removeLocal(marksKey);
     return emptyMarks;
   }
   const { marks, official, source } = value;
@@ -47,7 +47,7 @@ export function loadDayMarks(day: string): DayMarks {
       // Invalid data for today is treated as an empty day.
     }
   }
-  removeLocal(marksKey);
+  if (removeInvalid) removeLocal(marksKey);
   return emptyMarks;
 }
 
@@ -99,4 +99,17 @@ export function saveScheduleSettings({ active, custom }: ScheduleSettings) {
     scheduleKey,
     JSON.stringify({ active: active.id, custom: custom && scheduleDraft(custom) }),
   );
+}
+
+const preferredExitKey = 'preferred-exit';
+
+export function loadPreferredExit(): number | null {
+  const saved = readLocal(preferredExitKey);
+  if (saved === null || !/^\d{1,4}$/.test(saved)) return null;
+  const minute = Number(saved);
+  return minute < 1440 ? minute : null;
+}
+
+export function savePreferredExit(minute: number | null) {
+  writeLocal(preferredExitKey, minute === null ? '' : String(minute));
 }

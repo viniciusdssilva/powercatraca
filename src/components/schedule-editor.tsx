@@ -1,6 +1,6 @@
 import { Host, Picker } from '@expo/ui';
 import { useState } from 'react';
-import { Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Platform, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { JourneyButton } from '@/components/journey-button';
 import {
@@ -13,7 +13,7 @@ import {
 import { clock, schedules } from '@/domain/journey';
 import type { Schedule } from '@/domain/motor';
 import {
-  normalizeScheduleField,
+  maskScheduleField,
   scheduleDescriptions,
   scheduleDraft,
   scheduleFields,
@@ -30,7 +30,7 @@ interface ScheduleEditorProps {
 }
 
 export function ScheduleEditor({ config, custom, onChange, colors }: ScheduleEditorProps) {
-  const { ink, surface, muted, error: errorColor, accent, field } = colors;
+  const { surface, muted, error: errorColor, accent, field } = colors;
   const { fontScale } = useWindowDimensions();
   const [gridWidth, setGridWidth] = useState(0);
   const fieldGap = 12;
@@ -43,45 +43,57 @@ export function ScheduleEditor({ config, custom, onChange, colors }: ScheduleEdi
     gridWidth > 0 ? Math.floor((gridWidth - (columnCount - 1) * fieldGap) / columnCount) : '100%';
   const [draft, setDraft] = useState(() => scheduleDraft(config));
   const [selectedId, setSelectedId] = useState(config.id);
-  const [dirty, setDirty] = useState(false);
+  const [showPresetMatch, setShowPresetMatch] = useState(false);
   const [errors, setErrors] = useState<ScheduleErrors>({});
   const [saveError, setSaveError] = useState(false);
+  const validation = validateSchedule(draft);
+  const presetId =
+    'config' in validation && validation.config.id !== 'custom' ? validation.config.id : null;
 
-  function select(id: string) {
-    const next = id === 'custom' ? custom : schedules.find((preset) => preset.id === id);
-    if (next && !onChange(next)) {
-      setSaveError(true);
-      return;
-    }
-    setSelectedId(id);
-    setDraft(scheduleDraft(next ?? config));
-    setDirty(!next);
-    setErrors({});
-    setSaveError(false);
-  }
-
-  function save() {
-    const result = validateSchedule(draft);
-    setSaveError(false);
-    if ('errors' in result) {
-      setErrors(result.errors);
-      return;
-    }
-    const next = result.config;
-    if (!onChange(next)) {
+  function applySchedule(next: Schedule) {
+    if (next !== config && !onChange(next)) {
       setSaveError(true);
       return;
     }
     setSelectedId(next.id);
     setDraft(scheduleDraft(next));
-    setDirty(false);
     setErrors({});
+    setSaveError(false);
+  }
+
+  function select(id: string) {
+    setShowPresetMatch(false);
+    const next = id === 'custom' ? custom : schedules.find((preset) => preset.id === id);
+    if (next) {
+      applySchedule(next);
+      return;
+    }
+    setSelectedId(id);
+    setDraft(scheduleDraft(config));
+    setErrors({});
+    setSaveError(false);
+  }
+
+  function save() {
+    setSaveError(false);
+    if ('errors' in validation) {
+      setErrors(validation.errors);
+      return;
+    }
+    applySchedule(validation.config);
   }
 
   function edit(key: keyof ScheduleDraft, text: string) {
-    setDraft((previous) => ({ ...previous, [key]: text }));
+    const nextDraft = { ...draft, [key]: maskScheduleField(text) };
+    setDraft(nextDraft);
+    const result = validateSchedule(nextDraft);
+    if ('config' in result && result.config.id !== 'custom') {
+      applySchedule(result.config);
+      setShowPresetMatch(true);
+      return;
+    }
+    setShowPresetMatch(false);
     setErrors((previous) => ({ ...previous, [key]: undefined }));
-    setDirty(true);
   }
 
   return (
@@ -95,10 +107,17 @@ export function ScheduleEditor({ config, custom, onChange, colors }: ScheduleEdi
         borderRadius: 20,
         borderCurve: 'continuous',
       }}>
-      <Text accessibilityRole="header" style={[JourneyType.title, { color: ink }]}>
+      <Text
+        accessibilityRole="header"
+        style={[JourneyType.sectionTitle, { color: colors.sectionTitle }]}>
         Sua tabela de horário
       </Text>
-      <Host matchContents={{ vertical: true }} seedColor={accent} style={{ width: '100%' }}>
+      <Host
+        matchContents={{ vertical: true, horizontal: Platform.OS === 'ios' }}
+        seedColor={accent}
+        style={
+          Platform.OS === 'ios' ? { alignSelf: 'flex-start', maxWidth: '100%' } : { width: '100%' }
+        }>
         <Picker
           accessibilityLabel="Tabela de horário"
           selectedValue={selectedId}
@@ -134,16 +153,16 @@ export function ScheduleEditor({ config, custom, onChange, colors }: ScheduleEdi
             <View style={{ backgroundColor: field, borderRadius: 12, minWidth: 0 }}>
               <TextInput
                 accessibilityLabel={label}
+                keyboardType="number-pad"
+                selectTextOnFocus
+                maxLength={5}
                 autoCorrect={false}
                 autoComplete="off"
+                onBlur={() => {
+                  setShowPresetMatch(false);
+                }}
                 onChangeText={(text) => {
                   edit(key, text);
-                }}
-                onBlur={() => {
-                  setDraft((previous) => ({
-                    ...previous,
-                    [key]: normalizeScheduleField(previous[key]),
-                  }));
                 }}
                 placeholder="HH:MM"
                 placeholderTextColor={JourneyColors.light.muted}
@@ -174,7 +193,12 @@ export function ScheduleEditor({ config, custom, onChange, colors }: ScheduleEdi
           </View>
         ))}
       </View>
-      {dirty ? <JourneyButton label="Salvar tabela personalizada" onPress={save} /> : null}
+      {presetId && showPresetMatch ? (
+        <Text accessibilityLiveRegion="polite" style={{ color: muted }}>
+          Os valores correspondem à tabela {presetId}
+        </Text>
+      ) : null}
+      {!presetId ? <JourneyButton label="Salvar tabela personalizada" onPress={save} /> : null}
       {saveError ? (
         <Text
           accessibilityRole="alert"

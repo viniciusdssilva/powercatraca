@@ -1,6 +1,10 @@
 const { dirname } = require('node:path');
 const { verifyMotor } = require('./scripts/verify-motor.cjs');
 verifyMotor();
+require('node:child_process').execFileSync(process.execPath, [
+  require.resolve('./scripts/generate-portal-reader.cjs'),
+  '--check',
+]);
 
 const expoJestDirectory = dirname(require.resolve('jest-expo/package.json'));
 

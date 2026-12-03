@@ -83,6 +83,13 @@ export function duplicateMarkWarnings(marks: readonly number[]): string[] {
   );
 }
 
+function startOfZeroDuration(config: Schedule) {
+  return config.jornada - 15;
+}
+
+const sixHourLabel = 'Jornada 6h00';
+const fullJourneyLabel = 'Jornada Completa';
+
 export function summarize(marks: readonly number[], config: Schedule, now: number) {
   if (!marks.length) return null;
   const motor = catraca(marks, config);
@@ -91,9 +98,9 @@ export function summarize(marks: readonly number[], config: Schedule, now: numbe
   const current = motor.dentro ? projectedBalance(now) : motor.credito();
   const targets: [string, number][] = [
     ['Mínimo', config.jornada / 2 - Math.min(15, motor.duracaoAlmoco)],
-    ['Jornada 6h00', 360],
-    ['Início do zero', config.jornada - 15],
-    ['Jornada Completa', config.jornada],
+    [sixHourLabel, 360],
+    ['Início do zero', startOfZeroDuration(config)],
+    [fullJourneyLabel, config.jornada],
   ];
   const projections = motor.dentro
     ? [
@@ -110,4 +117,74 @@ export function summarize(marks: readonly number[], config: Schedule, now: numbe
     open: motor.dentro,
     projections,
   };
+}
+
+export function journeyStatus({
+  summary,
+  config,
+  marks,
+  now,
+  invalidMarks,
+}: {
+  summary: ReturnType<typeof summarize>;
+  config: Schedule | undefined;
+  marks: readonly number[];
+  now: number;
+  invalidMarks: boolean;
+}) {
+  if (invalidMarks) return { emoji: '😵‍💫', label: 'Marcações incorretas' };
+  if (!summary || !config) return { emoji: '🤷', label: 'Sem marcações' };
+
+  const { open, current, projections } = summary;
+  if ((open && now > config.flexivel[1]) || (current !== null && current > 120)) {
+    return { emoji: '🫩', label: 'Fim flexível ultrapassado ou saldo acima de duas horas' };
+  }
+
+  const sixHourTime = projections.find(({ label }) => label === sixHourLabel)?.time;
+  if (sixHourTime != null && now >= sixHourTime - 5 && now < sixHourTime) {
+    return { emoji: '🤯', label: 'Até cinco minutos para a jornada de seis horas' };
+  }
+  if (current === null) return { emoji: '😔', label: 'Ausência no momento' };
+  if (current < -60) return { emoji: '🫪', label: 'Saldo negativo acima de uma hora' };
+  if (current < 0) return { emoji: '🫣', label: 'Saldo negativo de até uma hora' };
+  if (current > 60) return { emoji: '🤩', label: 'Saldo positivo de até duas horas' };
+  if (current > 0) return { emoji: '😎', label: 'Saldo positivo de até uma hora' };
+
+  // A jornada encerrada usa a última saída, como o saldo mostrado no cabeçalho.
+  const fullJourney = open
+    ? projections.find(({ label }) => label === fullJourneyLabel)?.time
+    : catraca(marks.slice(0, -1), config).saidaPara(config.jornada);
+  const reference = open ? now : marks[marks.length - 1];
+  if (fullJourney != null && reference >= fullJourney) {
+    return { emoji: '🏃‍➡️', label: 'Jornada completa' };
+  }
+  if (fullJourney == null && config.max === 0) {
+    // A jornada pode já ter sido atingida antes de uma nova entrada. O teto
+    // zero esconde o excedente, e nesse caso o MOTOR não retorna nova projeção.
+    const motor = catraca(marks, { ...config, max: 1 });
+    if (motor.credito(open ? now : undefined) === 1) {
+      return { emoji: '🏃‍➡️', label: 'Jornada completa' };
+    }
+  }
+  return { emoji: '🫡', label: 'Na faixa de início do zero' };
+}
+
+export function projectPreferredExit(
+  marks: readonly number[],
+  config: Schedule,
+  preferredMinute: number | null,
+) {
+  if (!marks.length) return null;
+  // For a finished day, project a different final exit using the preceding marks.
+  const motor = catraca(marks.length % 2 === 0 ? marks.slice(0, -1) : marks, config);
+  const time =
+    preferredMinute ?? catraca([config.flexivel[0]], config).saidaPara(startOfZeroDuration(config));
+  const balance =
+    time !== null &&
+    time > motor.ultimaMarcacao &&
+    time >= config.flexivel[0] &&
+    time <= config.flexivel[1]
+      ? motor.credito(time)
+      : null;
+  return { time, balance };
 }
